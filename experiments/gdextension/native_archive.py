@@ -359,7 +359,13 @@ def _macho_uleb(data: bytes, offset: int, end: int, tag: str) -> tuple[int, int]
     raise ValueError(f"native archive library format differs: {tag}")
 
 
-def _macho_export_contains(trie: bytes, target: bytes, tag: str, executable_ranges: list[tuple[int, int]]) -> bool:
+def _macho_export_contains(
+    trie: bytes,
+    target: bytes,
+    tag: str,
+    executable_ranges: list[tuple[int, int]],
+    image_base: int,
+) -> bool:
     end = len(trie)
     if end < 2:
         raise ValueError(f"native archive library format differs: {tag}")
@@ -392,7 +398,8 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str, executable_rang
                 raise ValueError(f"native archive library format differs: {tag}")
             if (
                 prefix == target and flags & 0x1B == 0 and address != 0
-                and any(start <= address < stop for start, stop in executable_ranges)
+                and address <= 0xFFFFFFFFFFFFFFFF - image_base
+                and any(start <= image_base + address < stop for start, stop in executable_ranges)
             ):
                 found = True
         if terminal_end >= end:
@@ -472,6 +479,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
     offset = start + 32
     platforms: list[int] = []
     executable_ranges: list[tuple[int, int]] = []
+    image_base: int | None = None
     section_count = 0
     loadable_segments = 0
     exports: list[tuple[int, int]] = []
@@ -509,6 +517,8 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
             if init_prot & 4 and vmsize > 0:
                 if vmaddr > 0xFFFFFFFFFFFFFFFF - vmsize:
                     raise ValueError(f"native archive library format differs: {tag}")
+                if image_base is None:
+                    image_base = vmaddr
                 executable_ranges.append((vmaddr, vmaddr + vmsize))
             section_count += sections
         elif command in (0x22, 0x80000022):
@@ -553,7 +563,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
         if export_offset + export_size > end - start:
             raise ValueError(f"native archive library format differs: {tag}")
         trie = data[start + export_offset:start + export_offset + export_size]
-        if not _macho_export_contains(trie, target, tag, executable_ranges):
+        if not _macho_export_contains(trie, target, tag, executable_ranges, image_base or 0):
             raise ValueError(f"native archive library entry symbol differs: {tag}")
     elif symtab is not None:
         if not _macho_symtab_contains(data, start, end, *symtab, target, tag, executable_ranges, section_count):
@@ -1145,11 +1155,19 @@ def _is_link(path: Path) -> bool:
     return bool(isjunction is not None and isjunction(path))
 
 
+def _check_project_links(project: Path) -> None:
+    absolute = Path(os.path.abspath(project))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        if _is_link(current):
+            raise ValueError(f"native archive project must be an existing non-symlink directory (symlink or junction in path): {project}")
+
+
 def _check_symlink_components(project: Path, relative: Path) -> None:
     if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
         raise ValueError(f"unsafe native archive extraction path: {relative}")
-    if _is_link(project):
-        raise ValueError(f"native archive extraction path follows a symlink or junction: {project}")
+    _check_project_links(project)
     current = project
     for part in relative.parts:
         current = current / part
@@ -1335,6 +1353,7 @@ def _extract_with_windows_handles(project: Path, files: dict[str, bytes], remova
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
+    _check_project_links(project)
     if _is_link(project) or not project.is_dir():
         raise ValueError(f"native archive project must be an existing non-symlink directory: {project}")
     relative_removals = [_project_relative(project, Path(item)) for item in remove]

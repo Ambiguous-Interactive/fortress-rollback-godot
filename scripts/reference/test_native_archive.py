@@ -172,7 +172,7 @@ def macho_export_trie(symbol, address=0x1000):
     return prefix + encoded + wasm_u32(len(terminal)) + terminal + b"\x00"
 
 
-def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None, trie=None):
+def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None, trie=None, image_base=0):
     trie = macho_export_trie(symbol) if trie is None else trie
     commands = []
     if version_min is None:
@@ -203,6 +203,7 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
         if command == 0x19:
             segment = offset
             data[segment + 8:segment + 16] = b"__TEXT\0\0"
+            data[segment + 24:segment + 32] = image_base.to_bytes(8, "little")
             data[segment + 32:segment + 40] = (0x4000).to_bytes(8, "little")
             data[segment + 48:segment + 56] = total.to_bytes(8, "little")
             data[segment + 56:segment + 60] = (5).to_bytes(4, "little")
@@ -211,7 +212,7 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
             section = segment + 72
             data[section:section + 16] = b"__text\0\0\0\0\0\0\0\0\0\0"
             data[section + 16:section + 32] = b"__TEXT\0\0\0\0\0\0\0\0\0\0"
-            data[section + 32:section + 40] = (0x1000).to_bytes(8, "little")
+            data[section + 32:section + 40] = (image_base + 0x1000).to_bytes(8, "little")
             data[section + 40:section + 48] = (0x100).to_bytes(8, "little")
             data[section + 52:section + 56] = (2).to_bytes(4, "little")
             data[section + 64:section + 68] = (0x80000400).to_bytes(4, "little")
@@ -244,11 +245,11 @@ def macho_symtab_only(architecture, symbol=b"_gdext_rust_init", *, section=1, va
     return bytes(data)
 
 
-def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None):
+def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None, image_base=0):
     if version_min is None or isinstance(version_min, int):
         version_min = (version_min,) * len(architectures)
     slices = [
-        (architecture, macho_thin(architecture, platform, symbol, version_min=legacy, conflict=conflict))
+        (architecture, macho_thin(architecture, platform, symbol, version_min=legacy, conflict=conflict, image_base=image_base))
         for architecture, legacy in zip(architectures, version_min)
     ]
     entries = bytearray()
@@ -504,6 +505,8 @@ class NativeArchiveTests(unittest.TestCase):
         ios_device = "addons/fortress_native/fortress_gdextension_experiment.xcframework/ios-arm64/libfortress_gdextension_experiment.dylib"
         members = native_members(ROOT, "macos")
         members[macos_path] = macho_fat(("arm64", "x86_64"), version_min=(None, 0x24))
+        self.validate(members, "macos")
+        members[macos_path] = macho_fat(("arm64", "x86_64"), image_base=0x100000000)
         self.validate(members, "macos")
         members = native_members(ROOT, "ios")
         members[ios_device] = macho_thin("arm64", version_min=0x25)
@@ -1358,6 +1361,12 @@ class NativePackageBuilderTests(unittest.TestCase):
             os.symlink(real, root_link, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "non-symlink directory|symlink or junction"):
                 export.install_package(root_link, self.root / "root-link.zip", "linux")
+            linked_project = self.root / "linked-parent" / "nested-real"
+            (self.root / "nested-real").mkdir()
+            os.symlink(self.root, self.root / "linked-parent", target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink or junction"):
+                export.install_package(linked_project, self.root / "parent-link.zip", "linux")
+            self.assertFalse((self.root / "parent-link.zip").exists())
 
 
 if __name__ == "__main__":
