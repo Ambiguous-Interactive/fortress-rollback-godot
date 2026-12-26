@@ -73,6 +73,26 @@ class PackageBuilderTests(unittest.TestCase):
                     build_archive(root, root / 'rejected.tar')
                 self.assertFalse((root / 'rejected.tar').exists())
 
+    def test_runtime_files_must_be_lf_utf8_without_bom(self):
+        for defect, message in (
+            ('crlf', 'LF line endings'),
+            ('bom', 'has a BOM'),
+            ('not-utf8', 'not UTF-8'),
+        ):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                addon = fixture(root)
+                target = addon / 'core/config.gd.uid'
+                if defect == 'crlf':
+                    target.write_bytes(target.read_bytes().replace(b'\n', b'\r\n'))
+                elif defect == 'bom':
+                    target.write_bytes(b'\xef\xbb\xbf' + target.read_bytes())
+                else:
+                    target.write_bytes(b'\xff\xfe\n')
+                with self.assertRaisesRegex(ValueError, message):
+                    build_archive(root, root / 'rejected.tar')
+                self.assertFalse((root / 'rejected.tar').exists())
+
     def test_rejected_input_preserves_previous_candidate_without_partial_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

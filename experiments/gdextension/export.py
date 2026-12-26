@@ -82,7 +82,7 @@ def install_package(project, archive_path, target):
             shutil.copy(source, folder)
         resource = (folder / source.name).relative_to(project).as_posix()
         entries.append(f'{tag} = "res://{resource}"')
-    (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n")
+    (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n", newline="\n")
     manifest.unlink()
     files = dict(runtime_snapshot(ROOT))
     for file in sorted(addon.rglob("*")):
