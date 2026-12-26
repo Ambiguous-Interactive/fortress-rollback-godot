@@ -1165,6 +1165,104 @@ def _extract_with_directory_fds(project: Path, files: dict[str, bytes], removals
         os.close(project_fd)
 
 
+def _extract_with_windows_handles(project: Path, files: dict[str, bytes], removals: list[Path], stage: Path) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    create_file.restype = wintypes.HANDLE
+    get_attributes = kernel32.GetFileAttributesW
+    get_attributes.argtypes = [wintypes.LPCWSTR]
+    get_attributes.restype = wintypes.DWORD
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    locked: dict[Path, int] = {}
+
+    def close_all() -> None:
+        for handle in reversed(list(locked.values())):
+            close_handle(handle)
+        locked.clear()
+
+    def lock_directory(path: Path, *, create: bool, allow_missing: bool) -> int | None:
+        if path in locked:
+            return locked[path]
+        if create:
+            try:
+                os.mkdir(path)
+            except FileExistsError:
+                pass
+        # Deny delete/rename sharing while holding a no-follow reparse-point handle.
+        handle = create_file(str(path), 0x80, 0x3, None, 3, 0x02200000, None)
+        if handle in (None, 0, invalid_handle, -1):
+            error = ctypes.get_last_error()
+            if allow_missing and error in (2, 3):
+                return None
+            raise ValueError(f"native archive extraction path could not be locked safely: {path}")
+        attributes = get_attributes(str(path))
+        if attributes == 0xFFFFFFFF or not attributes & 0x10 or attributes & 0x400:
+            close_handle(handle)
+            raise ValueError(f"native archive extraction path follows a symlink or junction: {path}")
+        locked[path] = int(handle)
+        return int(handle)
+
+    def lock_chain(parts: tuple[str, ...], *, create: bool, allow_missing: bool) -> bool:
+        current = project
+        for part in parts:
+            current = current / part
+            if lock_directory(current, create=create, allow_missing=allow_missing) is None:
+                return False
+        return True
+
+    try:
+        lock_directory(project, create=False, allow_missing=False)
+        lock_directory(stage, create=False, allow_missing=False)
+        for index, relative in enumerate(removals):
+            if not lock_chain(relative.parts[:-1], create=False, allow_missing=True):
+                continue
+            target = project / relative
+            try:
+                os.lstat(target)
+            except FileNotFoundError:
+                continue
+            quarantine = stage / f".fortress-removed-{index}"
+            os.replace(target, quarantine)
+            if quarantine.is_symlink():
+                if quarantine.is_dir():
+                    quarantine.rmdir()
+                else:
+                    quarantine.unlink()
+            elif _is_link(quarantine):
+                if quarantine.is_dir():
+                    quarantine.rmdir()
+                else:
+                    quarantine.unlink()
+            elif quarantine.is_dir():
+                shutil.rmtree(quarantine)
+            elif quarantine.exists():
+                quarantine.unlink()
+        for name in files:
+            relative = Path(name)
+            _check_symlink_components(project, relative)
+            if not lock_chain(relative.parts[:-1], create=True, allow_missing=False):
+                raise ValueError(f"native archive extraction path could not be locked safely: {relative}")
+            os.replace(stage / name, project / name)
+    finally:
+        close_all()
+
+
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
@@ -1175,6 +1273,8 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
         _check_symlink_components(project, Path(name))
     for relative in relative_removals:
         _check_symlink_components(project, relative)
+    if not _SECURE_DIRECTORY_FDS and os.name != "nt":
+        raise ValueError("native archive extraction requires no-follow directory handles on this platform")
     with tempfile.TemporaryDirectory(prefix=".fortress-extract-", dir=project) as temporary:
         stage = Path(temporary)
         for name, data in files.items():
@@ -1184,27 +1284,7 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
         if _SECURE_DIRECTORY_FDS:
             _extract_with_directory_fds(project, files, relative_removals, stage)
         else:
-            for relative in relative_removals:
-                _check_symlink_components(project, relative)
-                target = project / relative
-                if target.is_symlink():
-                    target.unlink()
-                elif _is_link(target):
-                    if target.is_dir():
-                        target.rmdir()
-                    else:
-                        target.unlink()
-                elif target.is_dir():
-                    shutil.rmtree(target)
-                elif target.exists():
-                    target.unlink()
-            for name in files:
-                relative = Path(name)
-                _check_symlink_components(project, relative)
-                destination = project / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                _check_symlink_components(project, relative)
-                os.replace(stage / name, destination)
+            _extract_with_windows_handles(project, files, relative_removals, stage)
 
 
 def _validate_target_libraries(target: str, tags: set[str], architecture: str | None, host_os: str | None) -> None:

@@ -893,9 +893,10 @@ class NativeArchiveTests(unittest.TestCase):
                 elif addons.exists():
                     shutil.rmtree(addons)
                 addons.mkdir()
+                message = "follows a symlink" if secure else "requires no-follow directory handles"
                 with mock.patch.object(native_archive, "_SECURE_DIRECTORY_FDS", secure), \
                         mock.patch.object(tempfile, "TemporaryDirectory", side_effect=racing_temporary):
-                    with self.assertRaisesRegex(ValueError, "follows a symlink"):
+                    with self.assertRaisesRegex(ValueError, message):
                         native_archive.extract_files(project, files)
                 self.assertEqual(list(outside.iterdir()), [])
 
