@@ -1372,7 +1372,10 @@ class NativePackageBuilderTests(unittest.TestCase):
             os.symlink(self.root, self.root / "linked-parent", target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "symlink or junction"):
                 export.install_package(linked_project, self.root / "parent-link.zip", "linux")
-            linked_dotdot = self.root / "linked-parent" / ".." / "nested-real"
+            inner = self.root / "inner"
+            inner.mkdir()
+            os.symlink(inner, self.root / "dot-link", target_is_directory=True)
+            linked_dotdot = self.root / "dot-link" / ".." / "nested-real"
             with self.assertRaisesRegex(ValueError, "symlink or junction"):
                 export.install_package(linked_dotdot, self.root / "parent-link.zip", "linux")
             self.assertFalse((self.root / "parent-link.zip").exists())
