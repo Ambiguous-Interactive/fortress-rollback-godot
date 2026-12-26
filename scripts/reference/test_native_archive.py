@@ -24,7 +24,7 @@ from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
-def elf_library(architecture, *, android=False, osabi=0, symbol=b"gdext_rust_init"):
+def elf_library(architecture, *, android=False, osabi=0, symbol=b"gdext_rust_init", symbol_type=2):
     program_count = 3 if android else 2
     program_offset = 64
     payload_offset = program_offset + program_count * 56
@@ -85,7 +85,7 @@ def elf_library(architecture, *, android=False, osabi=0, symbol=b"gdext_rust_ini
     data[strings_offset:strings_offset + len(strings)] = strings
     symbol_entry = symbols_offset + 24
     data[symbol_entry:symbol_entry + 4] = (1).to_bytes(4, "little")
-    data[symbol_entry + 4] = 0x12
+    data[symbol_entry + 4] = 0x10 | symbol_type
     data[symbol_entry + 6:symbol_entry + 8] = (1).to_bytes(2, "little")
     data[symbol_entry + 8:symbol_entry + 16] = (1).to_bytes(8, "little")
     section(1, 3, strings_offset, len(strings))
@@ -401,6 +401,8 @@ class NativeArchiveTests(unittest.TestCase):
              linux, elf_library("arm64", osabi=9), "platform differs"),
             ("linux-missing-entry", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
              linux, elf_library("arm64", symbol=b"other"), "entry symbol"),
+            ("linux-object-entry", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
+             linux, elf_library("arm64", symbol_type=1), "entry symbol"),
             ("android-linux", native_members(ROOT, "android", "arm64"), "android", "arm64",
              android_arm64, elf_library("arm64"), "platform differs"),
             ("windows-arm64", native_members(ROOT, "windows", "arm64"), "windows", "arm64",
@@ -862,11 +864,19 @@ class NativeArchiveTests(unittest.TestCase):
             (project / "addons").symlink_to(outside, target_is_directory=True)
             return original(*args, **kwargs)
 
-        if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
-            with mock.patch.object(tempfile, "TemporaryDirectory", side_effect=racing_temporary):
-                with self.assertRaisesRegex(ValueError, "follows a symlink"):
-                    native_archive.extract_files(project, files)
-            self.assertEqual(list(outside.iterdir()), [])
+        for secure in (True, False):
+            with self.subTest(secure=secure):
+                addons = project / "addons"
+                if addons.is_symlink():
+                    addons.unlink()
+                elif addons.exists():
+                    shutil.rmtree(addons)
+                addons.mkdir()
+                with mock.patch.object(native_archive, "_SECURE_DIRECTORY_FDS", secure), \
+                        mock.patch.object(tempfile, "TemporaryDirectory", side_effect=racing_temporary):
+                    with self.assertRaisesRegex(ValueError, "follows a symlink"):
+                        native_archive.extract_files(project, files)
+                self.assertEqual(list(outside.iterdir()), [])
 
     def test_unicode_path_extra_field_fails(self):
         raw = b"../../evil_library"

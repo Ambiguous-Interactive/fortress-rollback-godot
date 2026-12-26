@@ -173,7 +173,13 @@ def _validate_elf_entry_symbol(data: bytes, tag: str) -> None:
         other = data[symbol + 5]
         section_index = int.from_bytes(data[symbol + 6:symbol + 8], "little")
         value = int.from_bytes(data[symbol + 8:symbol + 16], "little")
-        if (info >> 4) in (1, 2) and (other & 0x3) in (0, 3) and section_index != 0 and value != 0:
+        if (
+            (info >> 4) in (1, 2)
+            and info & 0x0F == 2
+            and (other & 0x3) in (0, 3)
+            and section_index != 0
+            and value != 0
+        ):
             found = True
             break
     if not found:
@@ -1062,6 +1068,9 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
             raise ValueError(f"native archive is not readable: {archive_path}") from error
 
 
+_SECURE_DIRECTORY_FDS = os.name == "posix" and hasattr(os, "O_NOFOLLOW")
+
+
 def _is_link(path: Path) -> bool:
     if path.is_symlink():
         return True
@@ -1172,20 +1181,29 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
             destination = stage / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-        if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+        if _SECURE_DIRECTORY_FDS:
             _extract_with_directory_fds(project, files, relative_removals, stage)
         else:
             for relative in relative_removals:
+                _check_symlink_components(project, relative)
                 target = project / relative
                 if target.is_symlink():
                     target.unlink()
+                elif _is_link(target):
+                    if target.is_dir():
+                        target.rmdir()
+                    else:
+                        target.unlink()
                 elif target.is_dir():
                     shutil.rmtree(target)
                 elif target.exists():
                     target.unlink()
             for name in files:
+                relative = Path(name)
+                _check_symlink_components(project, relative)
                 destination = project / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                _check_symlink_components(project, relative)
                 os.replace(stage / name, destination)
 
 
