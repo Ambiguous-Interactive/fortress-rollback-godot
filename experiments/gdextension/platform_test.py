@@ -40,7 +40,7 @@ def editor(data, version):
 
 
 def qualify_driver(binary, addon):
-    files = validate_archive(addon, root=ROOT, target="linux")
+    files = validate_archive(addon, root=ROOT, target="linux", architecture=ARCH)
     with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
         project = Path(directory)
         shutil.copytree(ROOT / "examples/offline", project / "examples/offline")

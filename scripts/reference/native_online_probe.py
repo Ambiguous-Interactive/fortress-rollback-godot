@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import host_capacity  # noqa: E402
 from package_addon import ADDON  # noqa: E402
 sys.path.insert(0, str(ROOT / 'experiments/gdextension'))
+from export import ARCH  # noqa: E402
 from native_archive import extract_files, validate_archive  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts/oracle'))
 from source_wire import REVIEWED_REVISION, wire_version  # noqa: E402
@@ -51,7 +52,7 @@ def install_addon(project, archive):
     runtime_folder = PurePosixPath(ADDON.as_posix())
     if any((project / directory).exists() for directory in (addon_folder, runtime_folder)):
         raise ValueError('native addon directories must be absent before installation')
-    files = validate_archive(archive, root=ROOT, target='web')
+    files = validate_archive(archive, root=ROOT, target='web', architecture=ARCH)
     extract_files(project, files)
     (project / '.godot').mkdir()
     (project / '.godot/extension_list.cfg').write_text(f'res://{EXTENSION}\n', encoding='utf-8')

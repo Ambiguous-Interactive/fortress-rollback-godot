@@ -135,8 +135,8 @@ def _local_header(stream, info: zipfile.ZipInfo) -> int:
 
 
 def _read_entry_data(stream, info: zipfile.ZipInfo, data_offset: int) -> bytes:
-    if info.flag_bits & 0x1:
-        raise ValueError(f"native archive entry is encrypted: {info.filename}")
+    if info.flag_bits & 0x61:
+        raise ValueError(f"native archive entry has unsupported ZIP flags: {info.filename}")
     if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise ValueError(f"native archive uses unsupported compression: {info.filename}")
     if info.compress_size > MAX_ARCHIVE_BYTES:
@@ -165,8 +165,8 @@ def _read_entry_data(stream, info: zipfile.ZipInfo, data_offset: int) -> bytes:
 def _directory_is_empty(stream, info: zipfile.ZipInfo, data_offset: int) -> bool:
     if info.file_size != 0 or info.CRC != 0 or info.compress_size > 64:
         return False
-    if info.flag_bits & 0x1:
-        raise ValueError(f"native archive entry is encrypted: {info.filename}")
+    if info.flag_bits & 0x61:
+        raise ValueError(f"native archive entry has unsupported ZIP flags: {info.filename}")
     if info.compress_type == zipfile.ZIP_STORED:
         return info.compress_size == 0
     if info.compress_type != zipfile.ZIP_DEFLATED:
@@ -245,25 +245,29 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
             destination = stage / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-        for path in remove:
-            path = Path(path)
-            if path.is_dir():
-                shutil.rmtree(path)
-            elif path.exists():
-                path.unlink()
+        for item in remove:
+            target = Path(item)
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
         for name in files:
             destination = project / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             os.replace(stage / name, destination)
 
 
-def _validate_target_libraries(target: str, tags: set[str]) -> None:
+def _validate_target_libraries(target: str, tags: set[str], architecture: str | None) -> None:
     if target == "linux":
         if len(tags) != 1 or not next(iter(tags)).startswith("linux."):
+            raise ValueError("native archive linux library set differs")
+        if architecture is not None and next(iter(tags)) != f"linux.{architecture}":
             raise ValueError("native archive linux library set differs")
     elif target == "web":
         host = tags & HOST_TAGS
         if "web.wasm32" not in tags or len(host) != 1 or len(tags) != 2:
+            raise ValueError("native archive web library set differs")
+        if architecture is not None and not next(iter(host)).endswith("." + architecture):
             raise ValueError("native archive web library set differs")
     elif target == "macos":
         if tags != {"macos"}:
@@ -273,13 +277,23 @@ def _validate_target_libraries(target: str, tags: set[str]) -> None:
         host = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
         if len(windows) != 1 or len(host) > 1 or len(tags) != 1 + len(host):
             raise ValueError("native archive windows library set differs")
+        if architecture is not None:
+            if host:
+                if not next(iter(host)).endswith("." + architecture) or next(iter(windows)) != "windows.x86_64":
+                    raise ValueError("native archive windows library set differs")
+            elif next(iter(windows)) != f"windows.{architecture}":
+                raise ValueError("native archive windows library set differs")
     elif target == "android":
         host = tags & HOST_TAGS
         if not {"android.arm64", "android.x86_64"}.issubset(tags) or len(host) != 1 or len(tags) != 3:
             raise ValueError("native archive android library set differs")
+        if architecture is not None and not next(iter(host)).endswith("." + architecture):
+            raise ValueError("native archive android library set differs")
     elif target == "ios":
         host = tags & {"macos.arm64", "macos.x86_64"}
         if "ios" not in tags or len(host) != 1 or len(tags) != 2:
+            raise ValueError("native archive ios library set differs")
+        if architecture is not None and next(iter(host)) != f"macos.{architecture}":
             raise ValueError("native archive ios library set differs")
     else:
         raise ValueError(f"unsupported native target: {target}")
@@ -294,7 +308,7 @@ def _check_prefix_conflicts(files: dict[str, bytes], directories: set[str]) -> N
                 raise ValueError(f"native archive path conflict: {prefix}")
 
 
-def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | None = None) -> dict[str, bytes]:
+def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | None = None, architecture: str | None = None) -> dict[str, bytes]:
     """Return the archive's files after validating runtime, attribution and native libraries."""
     archive_path = Path(archive_path)
     root = Path(root)
@@ -323,6 +337,9 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
             raise ValueError(f"native archive has empty required file: {required}")
     sections = _manifest_sections(native["fortress.gdextension"])
     configuration = sections.get("configuration", {})
+    unsupported = sorted(set(configuration) - {"entry_symbol", "compatibility_minimum"})
+    if unsupported:
+        raise ValueError(f"unsupported native manifest configuration key: {unsupported[0]}")
     if configuration.get("entry_symbol") != ENTRY_SYMBOL:
         raise ValueError("native manifest entry_symbol differs")
     if configuration.get("compatibility_minimum") != COMPATIBILITY_MINIMUM:
@@ -362,7 +379,7 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
                 raise ValueError(f"native archive has empty library: {relative}")
             referenced_files.add(relative)
     if target is not None:
-        _validate_target_libraries(target, set(libraries))
+        _validate_target_libraries(target, set(libraries), architecture)
     for relative in sorted(native):
         if relative in NATIVE_FILES or relative in referenced_files:
             continue

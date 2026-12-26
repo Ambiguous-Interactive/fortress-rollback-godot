@@ -39,18 +39,17 @@ def prepared_editor(version):
     return SCRATCH / "editors" / version / executable
 
 
-def _write_archive(archive_path, files):
+def _write_archive(archive_path, files) -> None:
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{archive_path.name}.", dir=archive_path.parent)
     try:
-        with os.fdopen(descriptor, "wb") as output:
-            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-                for name in sorted(files):
-                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-                    info.compress_type = zipfile.ZIP_DEFLATED
-                    info.external_attr = 0o100644 << 16
-                    info.create_system = 3
-                    archive.writestr(info, files[name])
+        with os.fdopen(descriptor, "wb") as output, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(files):
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100644 << 16
+                info.create_system = 3
+                archive.writestr(info, files[name])
         os.replace(temporary, archive_path)
     finally:
         Path(temporary).unlink(missing_ok=True)
@@ -91,7 +90,7 @@ def install_package(project, archive_path, target):
             files[file.relative_to(project).as_posix()] = file.read_bytes()
     _write_archive(archive_path, files)
     try:
-        validated = validate_archive(archive_path, root=ROOT, target=target)
+        validated = validate_archive(archive_path, root=ROOT, target=target, architecture=ARCH)
     except Exception:
         archive_path.unlink(missing_ok=True)
         raise

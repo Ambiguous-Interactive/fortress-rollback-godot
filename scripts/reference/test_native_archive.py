@@ -18,36 +18,37 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/gdextension"))
 import export
 import native_archive
+from export import ARCH
 from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
-def native_members(root=ROOT, target="web"):
+def native_members(root=ROOT, target="web", architecture=ARCH):
     runtime = runtime_snapshot(root)
     license_bytes = (root / "docs/reference/licenses/fortress-LICENSE-MIT").read_bytes()
     notice = (root / "experiments/gdextension/project/addons/fortress_native/NOTICE.txt").read_bytes()
     members = dict(runtime)
     libraries = {}
 
-    def add_library(tag, relative, data=b"library-bytes"):
+    def add_library(tag, relative, data=b"library-bytes") -> None:
         libraries[tag] = f"res://addons/fortress_native/{relative}"
         members[f"addons/fortress_native/{relative}"] = data
 
     if target == "linux":
-        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+        add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
     elif target == "web":
-        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+        add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
         add_library("web.wasm32", "fortress_gdextension_experiment.wasm")
     elif target == "macos":
         add_library("macos", "libfortress_gdextension_experiment.dylib")
     elif target == "windows":
-        add_library("windows.x86_64", "fortress_gdextension_experiment.dll")
+        add_library(f"windows.{architecture}", "fortress_gdextension_experiment.dll")
     elif target == "android":
-        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+        add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
         add_library("android.arm64", "android.arm64/libfortress_gdextension_experiment.so")
         add_library("android.x86_64", "android.x86_64/libfortress_gdextension_experiment.so")
     elif target == "ios":
-        add_library("macos.arm64", "libfortress_gdextension_experiment.dylib")
+        add_library(f"macos.{architecture}", "libfortress_gdextension_experiment.dylib")
         libraries["ios"] = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"
         for relative in ("Info.plist", "ios-arm64/libfortress_gdextension_experiment.dylib", "ios-arm64-simulator/libfortress_gdextension_experiment.dylib"):
             members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = b"ios-bytes"
@@ -78,9 +79,9 @@ class NativeArchiveTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.archive = self.root / "addon.zip"
 
-    def validate(self, members, target="web"):
+    def validate(self, members, target="web", architecture=ARCH):
         write_archive(self.archive, members)
-        return validate_archive(self.archive, root=ROOT, target=target)
+        return validate_archive(self.archive, root=ROOT, target=target, architecture=architecture)
 
     def test_valid_target_archives_pass(self):
         for target in ("linux", "web", "macos", "windows", "android", "ios"):
@@ -193,6 +194,7 @@ class NativeArchiveTests(unittest.TestCase):
             ("hash-comment", "invalid native manifest line"),
             ("nbsp-entry", "invalid native manifest line"),
             ("trailing-nbsp", "invalid native manifest line"),
+            ("compatibility-maximum", "unsupported native manifest configuration key"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
@@ -243,6 +245,9 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "trailing-nbsp":
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         'entry_symbol = "gdext_rust_init"', 'entry_symbol = "gdext_rust_init"\u00a0').encode("utf-8")
+                elif defect == "compatibility-maximum":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        'compatibility_minimum = "4.3"', 'compatibility_minimum = "4.3"\ncompatibility_maximum = "4.2"').encode("utf-8")
                 else:
                     members["addons/fortress_native/fortress.gdextension"] = (
                         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n'
@@ -268,24 +273,44 @@ class NativeArchiveTests(unittest.TestCase):
                 self.assertIn("addons/fortress_native/fortress.gdextension", files)
 
     def test_windows_library_sets(self):
-        members = native_members(ROOT, "windows")
-        manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
-        members["addons/fortress_native/fortress.gdextension"] = manifest.replace("windows.x86_64", "windows.arm64").encode("utf-8")
-        self.validate(members, "windows")
-        both = manifest.replace(
-            "[libraries]\n",
-            '[libraries]\nwindows.arm64 = "res://addons/fortress_native/fortress_gdextension_experiment.dll"\n',
-        )
-        members["addons/fortress_native/fortress.gdextension"] = both.encode("utf-8")
-        with self.assertRaisesRegex(ValueError, "windows library set differs"):
-            self.validate(members, "windows")
-        cross = manifest.replace(
-            "[libraries]\n",
-            '[libraries]\nlinux.arm64 = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
-        )
-        members["addons/fortress_native/fortress.gdextension"] = cross.encode("utf-8")
-        members["addons/fortress_native/libfortress_gdextension_experiment.so"] = b"host"
-        self.validate(members, "windows")
+        for architecture in ("arm64", "x86_64"):
+            with self.subTest(architecture=architecture):
+                members = native_members(ROOT, "windows", architecture)
+                self.validate(members, "windows", architecture)
+                manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+                other = "windows.x86_64" if architecture == "arm64" else "windows.arm64"
+                both = manifest.replace(
+                    "[libraries]\n",
+                    f'[libraries]\n{other} = "res://addons/fortress_native/fortress_gdextension_experiment.dll"\n',
+                )
+                members["addons/fortress_native/fortress.gdextension"] = both.encode("utf-8")
+                with self.assertRaisesRegex(ValueError, "windows library set differs"):
+                    self.validate(members, "windows", architecture)
+                cross = native_members(ROOT, "windows", "x86_64")
+                cross_manifest = cross["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+                host_tag = f"linux.{architecture}"
+                cross["addons/fortress_native/fortress.gdextension"] = cross_manifest.replace(
+                    "[libraries]\n",
+                    f'[libraries]\n{host_tag} = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
+                ).encode("utf-8")
+                cross["addons/fortress_native/libfortress_gdextension_experiment.so"] = b"host"
+                self.validate(cross, "windows", architecture)
+
+    def test_linux_architecture_mismatch_fails(self):
+        members = native_members(ROOT, "linux", "arm64")
+        with self.assertRaisesRegex(ValueError, "linux library set differs"):
+            self.validate(members, "linux", "x86_64")
+
+    def test_unsupported_zip_flags_fail(self):
+        write_archive(self.archive, native_members(ROOT))
+        data = bytearray(self.archive.read_bytes())
+        local = data.index(b"PK\x03\x04")
+        data[local + 6:local + 8] = (0x20).to_bytes(2, "little")
+        central = data.index(b"PK\x01\x02")
+        data[central + 8:central + 10] = (0x20).to_bytes(2, "little")
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "unsupported ZIP flags"):
+            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_unicode_path_extra_field_fails(self):
         raw = b"../../evil_library"
@@ -299,7 +324,7 @@ class NativeArchiveTests(unittest.TestCase):
             info.extra = extra
             archive.writestr(info, b"MALICIOUS_LIBRARY_PAYLOAD")
         with self.assertRaisesRegex(ValueError, "name differs from raw name"):
-            validate_archive(self.archive, root=ROOT, target="linux")
+            validate_archive(self.archive, root=ROOT, target="linux", architecture=ARCH)
 
     def test_directory_payload_and_corruption_fail(self):
         members = native_members(ROOT)
@@ -317,7 +342,7 @@ class NativeArchiveTests(unittest.TestCase):
         data[offset + 30 + name_length + extra_length + 1] ^= 0xFF
         self.archive.write_bytes(bytes(data))
         with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
-            validate_archive(self.archive, root=ROOT, target="web")
+            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_hostile_zip_metadata_fails_as_value_error(self):
         with zipfile.ZipFile(self.archive, "w") as archive:
@@ -325,7 +350,7 @@ class NativeArchiveTests(unittest.TestCase):
             info.extract_version = 237
             archive.writestr(info, b"x")
         with self.assertRaisesRegex(ValueError, "not readable"):
-            validate_archive(self.archive, root=ROOT, target="web")
+            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_local_unicode_path_extra_field_fails(self):
         members = native_members(ROOT, "linux")
@@ -357,7 +382,7 @@ class NativeArchiveTests(unittest.TestCase):
             position += 30 + name_length + extra_length
         self.archive.write_bytes(bytes(data))
         with self.assertRaisesRegex(ValueError, "forbidden extra field"):
-            validate_archive(self.archive, root=ROOT, target="linux")
+            validate_archive(self.archive, root=ROOT, target="linux", architecture=ARCH)
 
     def test_unsupported_compression_fails(self):
         for compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
@@ -365,7 +390,7 @@ class NativeArchiveTests(unittest.TestCase):
                 with zipfile.ZipFile(self.archive, "w", compression) as archive:
                     archive.writestr("addons/fortress_native/NOTICE.txt", b"hello world" * 10)
                 with self.assertRaisesRegex(ValueError, "unsupported compression"):
-                    validate_archive(self.archive, root=ROOT, target="web")
+                    validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_directory_declared_size_lie_fails(self):
         with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -378,7 +403,7 @@ class NativeArchiveTests(unittest.TestCase):
         data[central + 24:central + 28] = b"\x00\x00\x00\x00"
         self.archive.write_bytes(bytes(data))
         with self.assertRaisesRegex(ValueError, "directory has data"):
-            validate_archive(self.archive, root=ROOT, target="web")
+            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_unsafe_duplicate_and_symlink_entries_fail(self):
         for defect, message in (
@@ -466,7 +491,7 @@ class NativeArchiveTests(unittest.TestCase):
                         info.external_attr = (stat.S_IFIFO | 0o755) << 16
                         archive.writestr(info, b"")
                 with self.assertRaisesRegex(ValueError, message):
-                    validate_archive(self.archive, root=ROOT, target="web")
+                    validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_ios_xcframework_layout_is_exact(self):
         for defect, message in (
@@ -498,7 +523,7 @@ class NativeArchiveTests(unittest.TestCase):
         data[offset + 30 + name_length + extra_length] ^= 0xFF
         self.archive.write_bytes(bytes(data))
         with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
-            validate_archive(self.archive, root=ROOT, target="web")
+            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_archive_size_limits_fail(self):
         members = native_members(ROOT)
@@ -554,7 +579,7 @@ func _initialize() -> void:
                 (root / f"manifest-{index}.cfg").write_text(variant, encoding="utf-8")
                 result = subprocess.run(
                     [GODOT, "--headless", "--path", str(root), "--script", str(script), "--", f"res://manifest-{index}.cfg"],
-                    capture_output=True, text=True, timeout=60,
+                    capture_output=True, text=True, timeout=60, check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("MANIFEST_PROBE error=0 entry=gdext_rust_init compatibility=4.3", result.stdout)
