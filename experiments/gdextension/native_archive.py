@@ -119,8 +119,17 @@ def _local_header(stream, info: zipfile.ZipInfo) -> int:
     header = stream.read(30)
     if len(header) != 30 or header[:4] != b"PK\x03\x04":
         raise ValueError(f"native archive local header is invalid: {info.filename}")
+    if int.from_bytes(header[6:8], "little") != info.flag_bits:
+        raise ValueError(f"native archive local header flags differ: {info.filename}")
     if int.from_bytes(header[8:10], "little") != info.compress_type:
         raise ValueError(f"native archive local header compression differs: {info.filename}")
+    if not info.flag_bits & 0x8:
+        if int.from_bytes(header[14:18], "little") != info.CRC:
+            raise ValueError(f"native archive local header CRC differs: {info.filename}")
+        if int.from_bytes(header[18:22], "little") != info.compress_size:
+            raise ValueError(f"native archive local header compressed size differs: {info.filename}")
+        if int.from_bytes(header[22:26], "little") != info.file_size:
+            raise ValueError(f"native archive local header uncompressed size differs: {info.filename}")
     name_length = int.from_bytes(header[26:28], "little")
     extra_length = int.from_bytes(header[28:30], "little")
     name_bytes = stream.read(name_length)
@@ -236,18 +245,44 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
             raise ValueError(f"native archive is not readable: {archive_path}") from error
 
 
+def _check_symlink_components(project: Path, relative: Path) -> None:
+    if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+        raise ValueError(f"unsafe native archive extraction path: {relative}")
+    current = project
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"native archive extraction path follows a symlink: {relative}")
+
+
+def _project_relative(project: Path, path: Path) -> Path:
+    project_abs = Path(os.path.abspath(project))
+    path_abs = Path(os.path.abspath(path))
+    try:
+        return path_abs.relative_to(project_abs)
+    except ValueError as error:
+        raise ValueError(f"native archive extraction path is outside the project: {path}") from error
+
+
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
+    relative_removals = [_project_relative(project, Path(item)) for item in remove]
+    for name in files:
+        _check_symlink_components(project, Path(name))
+    for relative in relative_removals:
+        _check_symlink_components(project, relative)
     with tempfile.TemporaryDirectory(prefix=".fortress-extract-", dir=project) as temporary:
         stage = Path(temporary)
         for name, data in files.items():
             destination = stage / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-        for item in remove:
-            target = Path(item)
-            if target.is_dir():
+        for relative in relative_removals:
+            target = project / relative
+            if target.is_symlink():
+                target.unlink()
+            elif target.is_dir():
                 shutil.rmtree(target)
             elif target.exists():
                 target.unlink()

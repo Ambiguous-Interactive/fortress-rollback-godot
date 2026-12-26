@@ -322,6 +322,48 @@ class NativeArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported ZIP flags"):
             validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
+    def test_local_header_metadata_differs_fails(self):
+        for defect, message in (
+            ("flags", "local header flags differ"),
+            ("crc", "local header CRC differs"),
+            ("compressed-size", "local header compressed size differs"),
+            ("uncompressed-size", "local header uncompressed size differs"),
+        ):
+            with self.subTest(defect=defect):
+                write_archive(self.archive, native_members(ROOT))
+                data = bytearray(self.archive.read_bytes())
+                local = data.index(b"PK\x03\x04")
+                if defect == "flags":
+                    data[local + 6] ^= 0x01
+                elif defect == "crc":
+                    data[local + 14] ^= 0xFF
+                elif defect == "compressed-size":
+                    data[local + 18] ^= 0x01
+                else:
+                    data[local + 22] ^= 0x01
+                self.archive.write_bytes(bytes(data))
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
+
+    def test_extract_rejects_symlinked_destination_paths(self):
+        files = self.validate(native_members(ROOT, "linux"), "linux")
+        for case, symlink_parent, removal in (
+            ("top", "addons", None),
+            ("nested", "addons/fortress_native", "addons/fortress_native"),
+        ):
+            with self.subTest(case=case):
+                project = self.root / f"project-{case}"
+                outside = self.root / f"outside-{case}"
+                project.mkdir()
+                outside.mkdir()
+                link = project / symlink_parent
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(outside, target_is_directory=True)
+                removals = (project / removal,) if removal else ()
+                with self.assertRaisesRegex(ValueError, "follows a symlink"):
+                    native_archive.extract_files(project, files, remove=removals)
+                self.assertEqual(list(outside.iterdir()), [])
+
     def test_unicode_path_extra_field_fails(self):
         raw = b"../../evil_library"
         decoded = b"addons/fortress_native/libfortress_gdextension_experiment.so"
@@ -408,6 +450,9 @@ class NativeArchiveTests(unittest.TestCase):
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, b"x" * 1000)
         data = bytearray(self.archive.read_bytes())
+        local = data.index(b"PK\x03\x04")
+        data[local + 14:local + 18] = b"\x00\x00\x00\x00"
+        data[local + 22:local + 26] = b"\x00\x00\x00\x00"
         central = data.index(b"PK\x01\x02")
         data[central + 16:central + 20] = b"\x00\x00\x00\x00"
         data[central + 24:central + 28] = b"\x00\x00\x00\x00"
