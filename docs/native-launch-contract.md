@@ -69,6 +69,47 @@ Physical Safari follows [#457](https://github.com/Ambiguous-Interactive/fortress
 targets. Extra host architectures, threaded Web and other profiles stay
 outside the advertised scope until their candidate evidence exists.
 
+### Current target qualification
+
+The [platform qualification run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/51991414095)
+at code revision `a6652325a196f4f007cfd6cc12066d98369153ed` passed all 12
+jobs on Godot 4.3 and 4.7.2 with Fortress
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`. Each job installed its archive
+into a clean project, exported the target witness, and compared 40 original
+confirmed input rows and canonical snapshots against the stock Rust peer in
+both slot roles. The restore and input-encoding controls failed at
+`restored state differs at observed frame 13` and
+`input encoding differs at frame 0` in every run. Every downloaded archive
+was validated again against the candidate runtime snapshot, attribution and
+native-library structure and matched the SHA-256 in its `qualification.json`.
+
+| Target | Qualification host | Artifacts | Godot 4.3 addon SHA-256 | Godot 4.7.2 addon SHA-256 |
+| --- | --- | --- | --- | --- |
+| Linux | `linux` / `x86_64` | `fortress-4.3-linux`, `fortress-4.7.2-linux` | `438d427ac3bae4c588891edf46498383b1ef81e3a6ea0c6c22d8196224851135` | `438d427ac3bae4c588891edf46498383b1ef81e3a6ea0c6c22d8196224851135` |
+| Windows | `windows` / `x86_64` | `fortress-4.3-windows`, `fortress-4.7.2-windows` | `c4127f8a6eb842d9fdc6a9dd508ed99ac2eb048963da8074f4283ba6d0a41b87` | `97d6e9bab334c002a005c11a98542572c2c652089ec17906db7af9804d4c4dce` |
+| macOS | `macos` / `arm64` | `fortress-4.3-macos`, `fortress-4.7.2-macos` | `ab2972e22dff43b72e41c8fe5ea8f4a484397426953c0f31d007596ab56a5e5f` | `ab2972e22dff43b72e41c8fe5ea8f4a484397426953c0f31d007596ab56a5e5f` |
+| Android emulator | `linux` / `x86_64` | `fortress-4.3-android`, `fortress-4.7.2-android` | `3158482e44a9cddb8b74d6508224ad3b8b959fa133dea239a7e35255421b28f7` | `3158482e44a9cddb8b74d6508224ad3b8b959fa133dea239a7e35255421b28f7` |
+| iOS Simulator | `macos` / `arm64` | `fortress-4.3-ios`, `fortress-4.7.2-ios` | `c19f3c3a133bee6ea87aa87a304fcfcc84b8bcecf2267c2c3f6a185f7db16c7f` | `c19f3c3a133bee6ea87aa87a304fcfcc84b8bcecf2267c2c3f6a185f7db16c7f` |
+| Web | `linux` / `x86_64` | `fortress-4.3-web`, `fortress-4.7.2-web` | `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f` | `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f` |
+
+The Linux jobs also passed nine driver layouts, 12 sync-test controls, six
+P2P event cases, the installed offline example, and wrote benchmark and
+prediction-stall receipts. The Web jobs passed exported native sync tests at
+two and eight slots twice (48 frames, 47 confirmed, 45 restores and five
+terminal controls per run) and all ten Chromium playable native rooms:
+2-, 4- and 8-player mesh and relay, startup, channel close, recovery and
+overlapping replacement. All Web rooms compared at least 40 original confirmed
+rows; the close, recovery and overlap rooms confirmed 42–192 on 4.3 and
+45–198 on 4.7.2.
+
+The macOS archive carries both arm64 and x86-64 slices, but hosted execution
+qualified Apple Silicon only. Linux execution qualified `x86_64`; local
+development also exercised ARM64. Physical Android/iOS devices and signing
+remain in [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452),
+and physical Safari remains in [#457](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/457).
+The flow validates each target archive before packaging; a generated archive
+must contain LF runtime bytes and attribution on every host.
+
 ## Existing callers and artifacts
 
 | Existing surface | Disposition |
