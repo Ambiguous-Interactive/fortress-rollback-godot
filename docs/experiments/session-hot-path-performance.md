@@ -1062,13 +1062,13 @@ each player's `InputResult` during the callback.
 | Godot 4.3 | 4 | 69,089 / 19 | 87,060 | 4 / 8,508 | 4 / 4,824 | 5 / 9,792 |
 | Godot 4.3 | 8 | 115,057 / 23 | 91,696 | 4 / 8,780 | 8 / 9,512 | 5 / 10,064 |
 
-Reuse callbacks allocated zero script objects on both engines. Godot 4.3
-reported 144–336 live bytes at the callback boundary from temporary packed
-buffers; Godot 4.7.2 reported zero. Owned callbacks retained one input result
-per player and 2,168–9,512 bytes, which is the client-visible cost of
+The reuse client delta was zero script objects at sampled callback boundaries on both
+engines. Godot 4.3 reported 144–336 live bytes at the callback boundary from temporary
+packed buffers; Godot 4.7.2 reported zero live bytes there. Owned callbacks retained one
+input result per player and 2,168–9,512 bytes, which is the client-visible cost of
 `FrameInputs.read()`. The rollback path adds a `LOAD` callback and measured
 9,368–9,728 library bytes on Godot 4.7.2 and 9,880–10,288 on Godot 4.3 for
-`step`, with the same zero-object reuse client boundary. These values separate
+`step`, with the same zero observed reuse client delta. These values separate
 client simulation and library calls from the process baseline; network
 transport allocations belong to the live transport workloads reported
 elsewhere, not to these local-session paths.
