@@ -92,9 +92,9 @@ native-library structure and matched the SHA-256 in its `qualification.json`.
 | iOS Simulator | `macos` / `arm64` | `fortress-4.3-ios`, `fortress-4.7.2-ios` | `c19f3c3a133bee6ea87aa87a304fcfcc84b8bcecf2267c2c3f6a185f7db16c7f` | `c19f3c3a133bee6ea87aa87a304fcfcc84b8bcecf2267c2c3f6a185f7db16c7f` |
 | Web | `linux` / `x86_64` | `fortress-4.3-web`, `fortress-4.7.2-web` | `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f` | `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f` |
 
-The Linux jobs also passed nine driver layouts, 12 sync-test controls, six
-P2P event cases, the installed offline example, and wrote benchmark and
-prediction-stall receipts. The Web jobs passed exported native sync tests at
+The Linux jobs also passed nine driver layouts, seven native sync-test slot
+runs and five sync controls, six P2P event cases, the installed offline
+example, and wrote benchmark and prediction-stall receipts. The Web jobs passed exported native sync tests at
 two and eight slots twice (48 frames, 47 confirmed, 45 restores and five
 terminal controls per run) and all ten Chromium playable native rooms:
 2-, 4- and 8-player mesh and relay, startup, channel close, recovery and

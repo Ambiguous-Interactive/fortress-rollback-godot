@@ -363,11 +363,9 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
     end = len(trie)
     if end < 2:
         raise ValueError(f"native archive library format differs: {tag}")
-    stack: list[tuple[int, bytes]] = [(0, b"")]
+    stack: list[tuple[int, bytes | None]] = [(0, b"")]
     visited: set[int] = set()
     found = False
-    prefix_budget = max(65536, len(trie) * 4)
-    prefix_bytes = 0
     while stack:
         offset, prefix = stack.pop()
         if offset >= end or offset in visited:
@@ -407,10 +405,10 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
             child_offset, position = _macho_uleb(trie, position, end, tag)
             if child_offset >= end:
                 raise ValueError(f"native archive library format differs: {tag}")
-            prefix_bytes += len(prefix) + len(edge)
-            if prefix_bytes > prefix_budget:
-                raise ValueError(f"native archive library format differs: {tag}")
-            stack.append((child_offset, prefix + edge))
+            child_prefix = None if prefix is None else prefix + edge
+            if child_prefix is not None and not target.startswith(child_prefix):
+                child_prefix = None
+            stack.append((child_offset, child_prefix))
     return found
 
 
