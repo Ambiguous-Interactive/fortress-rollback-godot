@@ -50,28 +50,44 @@ acceptance checks, not replacements for the full unit suites.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 132 | 5081 ms |
-| Godot 4.7.2 | 2 | 107 | 132 | 3247 ms |
+| Godot 4.3 | 2 | 107 | 132 | 4401 ms |
+| Godot 4.7.2 | 2 | 107 | 132 | 2980 ms |
 
-The durations above were measured on 2026-12-25 in the devcontainer; they are
+The durations above were measured on 2026-12-26 in the devcontainer; they are
 host-specific observations, not a CI threshold.
 
 ## Performance scorecard
 
 [Session hot-path measurements](experiments/session-hot-path-performance.md)
 own the commands, workload shapes, checksums and published numbers. The
-current published baseline is host-specific and was measured on 2026-12-25:
+current published baseline is host-specific and was measured on 2026-12-26:
 
 | Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) | Codec p50 us (2 / 4 / 8) |
 | --- | --- | --- | --- |
-| Godot 4.7.2 | 29.8 / 43.1 / 62.7 | 48.0 / 60.9 / 91.9 | 17.9 / 20.1 / 26.7 |
-| Godot 4.3 | 42.6 / 55.8 / 78.0 | 67.2 / 86.5 / 115.4 | 20.5 / 23.4 / 31.6 |
+| Godot 4.7.2 | 29.1 / 39.3 / 59.8 | 46.0 / 60.9 / 91.0 | 16.7 / 20.5 / 26.5 |
+| Godot 4.3 | 43.3 / 56.4 / 77.9 | 65.3 / 82.8 / 120.5 | 19.7 / 24.1 / 30.3 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
 hot-path JSON receipts under `.cache/reference/results/`. The qualification
 matrix and nightly `models` job both run the onboarding smoke and hot-path
 scorecard on the two pinned engines. Any measured optimization updates the
 report, this table and issue #43 with the same canonical checksums.
+
+The same receipts report p95 us (the shared-host slowest sample of each 15
+sample workload; p99 equals p95 with 15 samples):
+
+| Engine | Steady p95 us (2 / 4 / 8) | Rollback p95 us (2 / 4 / 8) | Codec p95 us (2 / 4 / 8) |
+| --- | --- | --- | --- |
+| Godot 4.7.2 | 30.8 / 40.3 / 60.9 | 48.1 / 63.0 / 93.6 | 17.6 / 21.3 / 26.9 |
+| Godot 4.3 | 44.3 / 57.0 / 82.9 | 66.4 / 85.7 / 170.8 | 20.4 / 24.7 / 34.6 |
+
+Path-specific allocation separation and 8,192-frame bounded-memory controls are
+published in the same [hot-path report](experiments/session-hot-path-performance.md#allocation-separation-and-long-run-memory-control).
+The standard workload retained 43,802–105,938 live bytes and 18–24 objects
+after configuration on Godot 4.7.2, and 47,525–116,477 bytes and 18–24 objects
+on Godot 4.3, below the configured 16 MiB budget. All 2/4/8-player long runs
+kept the same first and last live bytes and object count while exercising wrap,
+rollback and backpressure, with the published checksums unchanged.
 
 ## Product health review
 

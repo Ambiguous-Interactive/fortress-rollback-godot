@@ -156,8 +156,8 @@ Constructed `FrameInputs` require exactly one status per sample, using `Queue.St
 `CONFIRMED`, `PREDICTED` or `DISCONNECTED`. A missing, extra or unknown status invalidates
 the entire row. Both read APIs return `INVALID_CONFIGURATION` for invalid status rows
 and preserve a reusable destination.
-The reusable path avoids result wrappers and copies bytes in GDScript. It helps small inputs;
-wide samples can be faster with `read()`. This is not a whole-frame allocation guarantee.
+The reusable path avoids result wrappers and copies with native buffer operations. It helps small inputs;
+for wide snapshots, `read_bytes()` returns one owned slice. This is not a whole-frame allocation guarantee.
 
 ### Snapshots
 

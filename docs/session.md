@@ -21,7 +21,10 @@ Mutation of the original configuration cannot change the session.
 `required_storage_bytes()` includes queue payload/tag storage, the retained-floor
 side slot, snapshot payloads, staging/views and first-save comparison history.
 Godot object/array metadata adds bounded overhead; this is a payload reservation,
-not a measured whole-heap limit or a zero-allocation guarantee. Prediction and
+not a measured whole-heap limit or a zero-allocation guarantee. [Session
+measurements](experiments/session-hot-path-performance.md#allocation-separation-and-long-run-memory-control)
+publish the measured storage, callback allocation split and long-run memory
+controls for 2–8 players. Prediction and
 check distance are capped at 128, with at least `max(window,distance)+1` snapshots.
 
 A game supplies these synchronous methods:
