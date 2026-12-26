@@ -5,6 +5,11 @@ No Rust, native extension, network service, test runner, or oracle is required.
 This example tests local rollback. Use the [online example](online-example.md)
 for SignalFish setup and browser multiplayer.
 
+When a compatible [native addon archive](../experiments/gdextension/README.md)
+is installed, a **Backend** button or **B** switches the example to the optional
+upstream native sync-test for the current match. GDScript remains the default.
+An older addon without the sync-test entry point stays on GDScript.
+
 ## Run from this repository
 
 Open `project.godot` in Godot, open
@@ -18,7 +23,8 @@ godot --path . res://examples/offline/offline.tscn
 Move player 1 with WASD and player 2 with the arrow keys. Press R to restart.
 Use Pause (P) to hold the complete local match. Step frame (N) advances one
 frame through the real sync-test driver and stays paused, including rollback
-checks and corrected cosmetic pulses. Buttons provide the same actions.
+checks and corrected cosmetic pulses. Press B or use Backend to switch
+between GDScript and an installed compatible native sync-test. Buttons provide the same actions.
 Restart replaces the match, clears pulses and resumes continuous play.
 Active callbacks or expert requests disable these controls until ownership releases.
 A paused scene still refreshes external termination and offers Restart.
@@ -36,6 +42,7 @@ Temporary `BUSY` ticks retry after active expert work releases ownership; they d
 3. Copy `examples/offline` into the project's `examples` directory.
 4. Set **Physics > Common > Physics Ticks Per Second** to **60**.
 5. Open `examples/offline/offline.tscn` and press F6.
+6. Optional: install a prebuilt native addon archive from the same revision, then press B in the example.
 
 Keep the directory names: the scene uses explicit `res://` preloads.
 The addon does not need an editor plugin or autoload.
@@ -67,6 +74,10 @@ positions, event IDs, random state, and pending-event frame ranges.
 Corrupt or truncated snapshots fail without changing simulation state.
 Positive check distance repeatedly restores eight frames and verifies resimulation.
 Check distance zero would disable these save/load checks.
+The optional native sync-test uses four-byte input rows and upstream check
+distance two. The qualification advances native, four-byte and one-byte
+references frame by frame and compares canonical state and pulse counts after
+every step.
 
 `current_frame` is the next input frame: saving frame F stores `S(F)`;
 simulating input F produces `S(F+1)`. Sample both local players using that frame.
@@ -115,6 +126,9 @@ including pending pulses and history wraps. It verifies exactly 16 unique pulses
 and repeated reconciliation without duplicates. Deliberately omitting PRNG state
 or pending pulses must terminate through the production sync-test desync check.
 The runner executes each case twice and repeats it in fresh processes.
+`scripts/qualify_native_offline.gd` runs the scene against an installed native
+addon, checks 64 canonical frames, rollback loads, backend switching and retirement;
+the native qualification workflow runs it on both pinned editors.
 
 Losing application focus pauses this local example automatically.
 Returning to the window keeps it paused; use

@@ -8,14 +8,14 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 
 | Journey | Status | Try it | Acceptance evidence | Gap owner |
 | --- | --- | --- | --- | --- |
-| Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `make onboarding-smoke` | — |
+| Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `scripts/qualify_native_offline.gd`, `make onboarding-smoke` | — |
 | Effects integration example | ready | `godot --path . res://examples/integration/integration.tscn` | `docs/integration.md`, `tests/unit/test_integration_example.gd`, `make onboarding-smoke` | — |
 | In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `make onboarding-smoke` | — |
 | Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
 | Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd` | #45 (release matrix) |
 | Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd` | #47 (live networking excluded) |
 | Diagnostics and desync artifacts | ready | `docs/diagnostic-reproduction.md` | `tests/unit/test_diagnostic_trace.gd`, `tests/unit/test_diagnostic_viewer.gd`, `tests/unit/test_online_diagnostics.gd`, `scripts/reference/diagnostic_json_probe.gd` | — |
-| Native backend | partial | `docs/native-backend-migration.md` | `scripts/qualify_native_sync.gd`, `scripts/reference/ownership_probes.py`, `experiments/gdextension/README.md` | #444 |
+| Native backend | partial | `docs/native-backend-migration.md` | `scripts/qualify_native_sync.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/ownership_probes.py`, `experiments/gdextension/README.md` | #444 |
 
 ## How sessions use this scorecard
 

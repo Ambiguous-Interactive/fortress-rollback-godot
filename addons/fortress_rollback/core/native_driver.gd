@@ -42,6 +42,16 @@ static func installed_profile() -> String:
 	return _supported_profile(_instantiate())
 
 
+## Whether the installed binding exposes the upstream sync-test entry points.
+static func sync_test_available() -> bool:
+	var native: RefCounted = _instantiate()
+	return _supported_profile(native) != "" and _has_sync_test(native)
+
+
+static func _has_sync_test(native: RefCounted) -> bool:
+	return native.has_method(&"sync_mismatch_frame") and native.has_method(&"start_sync") and native.has_method(&"step_sync")
+
+
 static func _instantiate() -> RefCounted:
 	if ClassDB.class_exists(&"FortressNativeSession") and ClassDB.class_has_method(&"FortressNativeSession", &"wire_profile") \
 			and ClassDB.class_has_method(&"FortressNativeSession", &"receive_from_result"):
@@ -65,7 +75,7 @@ func configure(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: in
 		return Types.Code.UNSUPPORTED
 	if _native != null or game == null or snapshot_limit < 1 or snapshot_limit > 16777216:
 		return Types.Code.INVALID_CONFIGURATION
-	if sync_test and (not native.has_method(&"sync_mismatch_frame") or not native.has_method(&"start_sync") or not native.has_method(&"step_sync")):
+	if sync_test and not _has_sync_test(native):
 		return Types.Code.UNSUPPORTED
 	var started: bool = native.call(&"start_sync", endpoints.size()) if sync_test else native.call(&"start_roster", endpoints)
 	if not started:

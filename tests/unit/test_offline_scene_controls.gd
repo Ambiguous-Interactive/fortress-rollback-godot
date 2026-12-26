@@ -10,7 +10,7 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["inspection", "ownership", "focus_pause"])
+	return PackedStringArray(["inspection", "ownership", "focus_pause", "backend_control"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -30,6 +30,24 @@ func _key(scene: Node, key: Key) -> void:
 	event.pressed = true
 	event.keycode = key
 	scene._unhandled_key_input(event)
+
+
+func _backend_control(scene: Node, context: RefCounted) -> void:
+	var button: Button = scene.get_node("OfflineControls/Backend")
+	context.equal(button.text, "Backend: GDScript (B)", "default backend is visible")
+	context.equal(button.visible, scene._native_available, "backend control appears only with an installed native addon")
+	context.equal(button.disabled, not scene._native_available, "backend control follows native availability")
+	context.equal(scene._label.text.contains("B: backend"), scene._native_available, "backend shortcut help follows control availability")
+	context.equal(scene._driver.uses_native_backend(), false, "offline scene defaults to the GDScript backend without a native addon")
+	if scene._native_available:
+		return
+	var session: RefCounted = scene._session
+	var driver: RefCounted = scene._driver
+	var frame: int = scene._simulation.frame
+	button.pressed.emit()
+	_key(scene, KEY_B)
+	context.equal(scene._session == session and scene._driver == driver, true, "unavailable native toggle preserves the GDScript match")
+	context.equal(scene._simulation.frame, frame, "unavailable native toggle advances no simulation")
 
 
 func _inspection(scene: Node, context: RefCounted) -> void:
