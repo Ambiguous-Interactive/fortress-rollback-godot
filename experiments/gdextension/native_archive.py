@@ -1,6 +1,7 @@
 """Validate prebuilt native addon archives before packaging or installation."""
 from pathlib import Path
 import json
+import lzma
 import os
 import re
 import shutil
@@ -50,7 +51,7 @@ IOS_FILES = (
 HOST_TAGS = frozenset({"linux.arm64", "linux.x86_64", "macos.arm64", "macos.x86_64", "windows.arm64", "windows.x86_64"})
 WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)), *(f"LPT{index}" for index in range(1, 10))})
 MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
-MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"\\]*)"\s*(?:;.*)?$')
+MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)[ \t]*=[ \t]*"([^"\\]*)"[ \t]*(?:;.*)?$')
 
 
 def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
@@ -60,8 +61,9 @@ def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
         raise ValueError("native manifest is not UTF-8") from error
     sections: dict[str, dict[str, str]] = {}
     current: str | None = None
-    for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
+    for number, raw_line in enumerate(text.split("\n"), 1):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        stripped = line.strip(" \t")
         if not stripped or stripped.startswith(";"):
             continue
         if stripped.startswith("#"):
@@ -101,12 +103,12 @@ def _canonical_name(name: str, *, directory: bool = False) -> str:
     return "/".join(segments)
 
 
-def _has_unicode_path_extra(extra: bytes) -> bool:
+def _has_forbidden_extra(extra: bytes) -> bool:
     offset = 0
     while offset + 4 <= len(extra):
         header_id = int.from_bytes(extra[offset:offset + 2], "little")
         size = int.from_bytes(extra[offset + 2:offset + 4], "little")
-        if header_id == 0x7075:
+        if header_id in (0x0001, 0x7075):
             return True
         offset += 4 + size
     return False
@@ -124,11 +126,13 @@ def _check_central_directory(archive_path: Path) -> None:
     while True:
         offset = tail.rfind(b"PK\x05\x06", 0, offset)
         if offset < 0:
-            return
+            raise ValueError("native archive has no valid end of central directory")
         if offset + 22 <= len(tail):
             comment_length = int.from_bytes(tail[offset + 20:offset + 22], "little")
             if offset + 22 + comment_length == len(tail):
                 break
+    if offset >= 20 and tail[offset - 20:offset - 16] == b"PK\x06\x07":
+        raise ValueError("native archive uses unsupported ZIP64 metadata")
     entries = int.from_bytes(tail[offset + 10:offset + 12], "little")
     central_size = int.from_bytes(tail[offset + 12:offset + 16], "little")
     central_offset = int.from_bytes(tail[offset + 16:offset + 20], "little")
@@ -140,6 +144,25 @@ def _check_central_directory(archive_path: Path) -> None:
         raise ValueError("native archive central directory exceeds the size limit")
     if central_offset + central_size > size:
         raise ValueError("native archive central directory is invalid")
+
+
+def _local_header(stream, info: zipfile.ZipInfo) -> tuple[bytes, int]:
+    stream.seek(info.header_offset)
+    header = stream.read(30)
+    if len(header) != 30 or header[:4] != b"PK\x03\x04":
+        raise ValueError(f"native archive local header is invalid: {info.filename}")
+    if int.from_bytes(header[8:10], "little") != info.compress_type:
+        raise ValueError(f"native archive local header compression differs: {info.filename}")
+    name_length = int.from_bytes(header[26:28], "little")
+    extra_length = int.from_bytes(header[28:30], "little")
+    name_bytes = stream.read(name_length)
+    encoding = "utf-8" if info.flag_bits & 0x800 else "cp437"
+    if name_bytes != info.orig_filename.encode(encoding):
+        raise ValueError(f"native archive local header name differs: {info.filename}")
+    extra = stream.read(extra_length)
+    if len(extra) != extra_length:
+        raise ValueError(f"native archive local header is truncated: {info.filename}")
+    return extra, info.header_offset + 30 + name_length + extra_length
 
 
 def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
@@ -155,58 +178,79 @@ def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) ->
                 if total > limit:
                     raise ValueError(f"native archive member exceeds the size limit: {info.filename}")
                 chunks.append(chunk)
-    except (RuntimeError, NotImplementedError, EOFError, zlib.error, OSError) as error:
+    except (RuntimeError, NotImplementedError, EOFError, zlib.error, lzma.LZMAError, OSError) as error:
         raise ValueError(f"native archive member is not readable: {info.filename}") from error
     return b"".join(chunks)
+
+
+def _directory_is_empty(stream, info: zipfile.ZipInfo, data_offset: int) -> bool:
+    if info.file_size != 0 or info.compress_size > 64 or info.CRC != 0:
+        return False
+    if info.compress_type == zipfile.ZIP_STORED:
+        return info.compress_size == 0
+    if info.compress_type != zipfile.ZIP_DEFLATED:
+        raise ValueError(f"native archive directory has unsupported compression: {info.filename}")
+    stream.seek(data_offset)
+    compressed = stream.read(info.compress_size)
+    if len(compressed) != info.compress_size:
+        raise ValueError(f"native archive directory is truncated: {info.filename}")
+    try:
+        decompressor = zlib.decompressobj(-15)
+        output = decompressor.decompress(compressed, 1)
+    except zlib.error as error:
+        raise ValueError(f"native archive directory is not readable: {info.filename}") from error
+    return not output and decompressor.eof and not decompressor.unused_data
 
 
 def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
     _check_central_directory(archive_path)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            infos = archive.infolist()
-            if len(infos) > MAX_ENTRIES:
-                raise ValueError("native archive has too many entries")
-            if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED_BYTES:
-                raise ValueError("native archive exceeds the uncompressed size limit")
-            files: dict[str, bytes] = {}
-            directories: set[str] = set()
-            seen: set[str] = set()
-            total = 0
-            for info in infos:
-                name = info.filename
-                if name != info.orig_filename or _has_unicode_path_extra(info.extra):
-                    raise ValueError(f"native archive entry name differs from raw name: {name}")
-                mode = info.external_attr >> 16
-                if stat.S_ISLNK(mode):
-                    raise ValueError(f"native archive contains a symlink: {name}")
-                is_directory = info.is_dir() or name.endswith("/") or stat.S_ISDIR(mode)
-                file_type = stat.S_IFMT(mode)
-                if is_directory:
-                    if file_type not in (0, stat.S_IFDIR):
-                        raise ValueError(f"native archive contains a nonregular entry: {name}")
-                elif file_type not in (0, stat.S_IFREG):
-                    raise ValueError(f"native archive contains a nonregular entry: {name}")
-                canonical = _canonical_name(info.orig_filename, directory=is_directory)
-                if canonical in seen:
-                    raise ValueError("native archive contains duplicate entries")
-                seen.add(canonical)
-                if is_directory:
-                    if info.file_size != 0 or info.compress_size > 64:
-                        raise ValueError(f"native archive directory has data: {name}")
-                    if _read_member(archive, info, 0):
-                        raise ValueError(f"native archive directory has data: {name}")
-                    directories.add(canonical)
-                    continue
-                if info.file_size > MAX_MEMBER_BYTES:
-                    raise ValueError(f"native archive member exceeds the size limit: {name}")
-                data = _read_member(archive, info, MAX_MEMBER_BYTES)
-                total += len(data)
-                if total > MAX_UNCOMPRESSED_BYTES:
+        with archive_path.open("rb") as raw:
+            with zipfile.ZipFile(archive_path) as archive:
+                infos = archive.infolist()
+                if len(infos) > MAX_ENTRIES:
+                    raise ValueError("native archive has too many entries")
+                if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED_BYTES:
                     raise ValueError("native archive exceeds the uncompressed size limit")
-                files[canonical] = data
-            return files, directories
-    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as error:
+                files: dict[str, bytes] = {}
+                directories: set[str] = set()
+                seen: set[str] = set()
+                total = 0
+                for info in infos:
+                    name = info.filename
+                    if name != info.orig_filename:
+                        raise ValueError(f"native archive entry name differs from raw name: {name}")
+                    local_extra, data_offset = _local_header(raw, info)
+                    if _has_forbidden_extra(info.extra) or _has_forbidden_extra(local_extra):
+                        raise ValueError(f"native archive entry has forbidden extra field: {name}")
+                    mode = info.external_attr >> 16
+                    if stat.S_ISLNK(mode):
+                        raise ValueError(f"native archive contains a symlink: {name}")
+                    is_directory = info.is_dir() or name.endswith("/") or stat.S_ISDIR(mode)
+                    file_type = stat.S_IFMT(mode)
+                    if is_directory:
+                        if file_type not in (0, stat.S_IFDIR):
+                            raise ValueError(f"native archive contains a nonregular entry: {name}")
+                    elif file_type not in (0, stat.S_IFREG):
+                        raise ValueError(f"native archive contains a nonregular entry: {name}")
+                    canonical = _canonical_name(info.orig_filename, directory=is_directory)
+                    if canonical in seen:
+                        raise ValueError("native archive contains duplicate entries")
+                    seen.add(canonical)
+                    if is_directory:
+                        if not _directory_is_empty(raw, info, data_offset):
+                            raise ValueError(f"native archive directory has data: {name}")
+                        directories.add(canonical)
+                        continue
+                    if info.file_size > MAX_MEMBER_BYTES:
+                        raise ValueError(f"native archive member exceeds the size limit: {name}")
+                    data = _read_member(archive, info, MAX_MEMBER_BYTES)
+                    total += len(data)
+                    if total > MAX_UNCOMPRESSED_BYTES:
+                        raise ValueError("native archive exceeds the uncompressed size limit")
+                    files[canonical] = data
+                return files, directories
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError, lzma.LZMAError) as error:
         raise ValueError(f"native archive is not readable: {archive_path}") from error
 
 

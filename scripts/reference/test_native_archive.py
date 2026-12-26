@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -190,6 +191,8 @@ class NativeArchiveTests(unittest.TestCase):
             ("unrelated-tag", "web library set differs"),
             ("unquoted-entry", "invalid native manifest line"),
             ("hash-comment", "invalid native manifest line"),
+            ("nbsp-entry", "invalid native manifest line"),
+            ("trailing-nbsp", "invalid native manifest line"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
@@ -234,6 +237,12 @@ class NativeArchiveTests(unittest.TestCase):
                         'entry_symbol = "gdext_rust_init"', "entry_symbol = gdext_rust_init").encode("utf-8")
                 elif defect == "hash-comment":
                     members["addons/fortress_native/fortress.gdextension"] = ("# comment\n" + manifest).encode("utf-8")
+                elif defect == "nbsp-entry":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        'entry_symbol = "gdext_rust_init"', 'entry_symbol\u00a0= "gdext_rust_init"').encode("utf-8")
+                elif defect == "trailing-nbsp":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        'entry_symbol = "gdext_rust_init"', 'entry_symbol = "gdext_rust_init"\u00a0').encode("utf-8")
                 else:
                     members["addons/fortress_native/fortress.gdextension"] = (
                         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n'
@@ -244,11 +253,17 @@ class NativeArchiveTests(unittest.TestCase):
     def test_manifest_comments_and_whitespace_pass(self):
         members = native_members(ROOT)
         manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
-        manifest = "; leading comment\n" + manifest.replace(
-            'entry_symbol = "gdext_rust_init"', 'entry_symbol   =   "gdext_rust_init"  ; inline comment')
-        members["addons/fortress_native/fortress.gdextension"] = manifest.encode("utf-8")
-        files = self.validate(members)
-        self.assertIn("addons/fortress_native/fortress.gdextension", files)
+        variants = (
+            "; leading comment\n" + manifest.replace(
+                'entry_symbol = "gdext_rust_init"', 'entry_symbol   =   "gdext_rust_init"  ; inline comment'),
+            manifest.replace("\n", "\r\n"),
+            manifest.replace('entry_symbol = "gdext_rust_init"', '\tentry_symbol\t=\t"gdext_rust_init"\t'),
+        )
+        for variant in variants:
+            with self.subTest(variant=variant[:20]):
+                members["addons/fortress_native/fortress.gdextension"] = variant.encode("utf-8")
+                files = self.validate(members)
+                self.assertIn("addons/fortress_native/fortress.gdextension", files)
 
     def test_windows_library_sets(self):
         members = native_members(ROOT, "windows")
@@ -308,6 +323,75 @@ class NativeArchiveTests(unittest.TestCase):
             info.extract_version = 237
             archive.writestr(info, b"x")
         with self.assertRaisesRegex(ValueError, "not readable"):
+            validate_archive(self.archive, root=ROOT, target="web")
+
+    def test_trailing_bytes_and_zip64_metadata_fail(self):
+        write_archive(self.archive, native_members(ROOT))
+        original = self.archive.read_bytes()
+        self.archive.write_bytes(original + b"\x00")
+        with self.assertRaisesRegex(ValueError, "no valid end of central directory"):
+            validate_archive(self.archive, root=ROOT, target="web")
+        eocd = original.rfind(b"PK\x05\x06")
+        locator = b"PK\x06\x07" + (0).to_bytes(8, "little") + (1).to_bytes(4, "little") + (0).to_bytes(4, "little")
+        self.archive.write_bytes(original[:eocd] + locator + original[eocd:])
+        with self.assertRaisesRegex(ValueError, "ZIP64"):
+            validate_archive(self.archive, root=ROOT, target="web")
+
+    def test_local_unicode_path_extra_field_fails(self):
+        members = native_members(ROOT, "linux")
+        raw_name = b"addons/fortress_native/libfortress_gdextension_experiment.so"
+        decoded = b"../../evil.so"
+        extra_len = 4 + 1 + 4 + len(decoded)
+        dummy = struct.pack("<HH", 0x9999, extra_len - 4) + b"\x00" * (extra_len - 4)
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in members.items():
+                if name.encode("ascii") == raw_name:
+                    info = zipfile.ZipInfo(name)
+                    info.extra = dummy
+                    archive.writestr(info, data)
+                else:
+                    archive.writestr(name, data)
+        data = bytearray(self.archive.read_bytes())
+        position = 0
+        while True:
+            position = data.index(b"PK\x03\x04", position)
+            name_length = int.from_bytes(data[position + 26:position + 28], "little")
+            extra_length = int.from_bytes(data[position + 28:position + 30], "little")
+            name = bytes(data[position + 30:position + 30 + name_length])
+            if name == raw_name:
+                extra_start = position + 30 + name_length
+                local_extra = struct.pack("<HHB", 0x7075, 1 + 4 + len(decoded), 1) + struct.pack("<I", zlib.crc32(raw_name)) + decoded
+                self.assertEqual(len(local_extra), extra_length)
+                data[extra_start:extra_start + extra_length] = local_extra
+                break
+            position += 30 + name_length + extra_length
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "forbidden extra field"):
+            validate_archive(self.archive, root=ROOT, target="linux")
+
+    def test_corrupt_lzma_member_fails_as_value_error(self):
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_LZMA) as archive:
+            archive.writestr("addons/fortress_native/NOTICE.txt", b"hello world" * 10)
+        data = bytearray(self.archive.read_bytes())
+        offset = data.index(b"PK\x03\x04")
+        name_length = int.from_bytes(data[offset + 26:offset + 28], "little")
+        extra_length = int.from_bytes(data[offset + 28:offset + 30], "little")
+        data[offset + 30 + name_length + extra_length + 4] ^= 0xFF
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
+            validate_archive(self.archive, root=ROOT, target="web")
+
+    def test_directory_declared_size_lie_fails(self):
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+            info = zipfile.ZipInfo("addons/")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, b"x" * 1000)
+        data = bytearray(self.archive.read_bytes())
+        central = data.index(b"PK\x01\x02")
+        data[central + 16:central + 20] = b"\x00\x00\x00\x00"
+        data[central + 24:central + 28] = b"\x00\x00\x00\x00"
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "directory has data"):
             validate_archive(self.archive, root=ROOT, target="web")
 
     def test_unsafe_duplicate_and_symlink_entries_fail(self):
@@ -453,6 +537,42 @@ class NativeArchiveTests(unittest.TestCase):
         with mock.patch.object(native_archive, "MAX_PATH_SEGMENTS", 2):
             with self.assertRaisesRegex(ValueError, "too deep"):
                 self.validate(members)
+
+
+GODOT = os.environ.get("GODOT") or shutil.which("godot")
+
+
+@unittest.skipUnless(GODOT, "Godot executable unavailable")
+class GodotManifestTests(unittest.TestCase):
+    def test_accepted_manifest_variants_parse_in_godot(self):
+        members = native_members(ROOT)
+        manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+        variants = (
+            manifest,
+            "; comment\n" + manifest.replace('entry_symbol = "gdext_rust_init"', 'entry_symbol = "gdext_rust_init" ; inline'),
+            manifest.replace("\n", "\r\n"),
+        )
+        probe = """extends SceneTree
+func _initialize() -> void:
+    var config := ConfigFile.new()
+    var error := config.load(OS.get_cmdline_user_args()[0])
+    var entry: Variant = config.get_value("configuration", "entry_symbol", "")
+    var compatibility: Variant = config.get_value("configuration", "compatibility_minimum", "")
+    print("MANIFEST_PROBE error=%d entry=%s compatibility=%s" % [error, entry, compatibility])
+    quit(0 if error == OK and entry == "gdext_rust_init" and compatibility == "4.3" else 1)
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / "probe.gd"
+            script.write_text(probe, encoding="utf-8")
+            for index, variant in enumerate(variants):
+                (root / f"manifest-{index}.cfg").write_text(variant, encoding="utf-8")
+                result = subprocess.run(
+                    [GODOT, "--headless", "--path", str(root), "--script", str(script), "--", f"res://manifest-{index}.cfg"],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("MANIFEST_PROBE error=0 entry=gdext_rust_init compatibility=4.3", result.stdout)
 
 
 class NativePackageBuilderTests(unittest.TestCase):
