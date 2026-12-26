@@ -343,6 +343,9 @@ def _wasm_u32(data: bytes, offset: int, end: int, tag: str) -> tuple[int, int]:
     raise ValueError(f"native archive library format differs: {tag}")
 
 
+WASM_VALUE_TYPES = frozenset({0x6F, 0x70, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F})
+
+
 def _wasm_limits(data: bytes, offset: int, end: int, tag: str, *, memory: bool) -> int:
     flags, offset = _wasm_u32(data, offset, end, tag)
     if memory and flags & 0x2:
@@ -352,6 +355,79 @@ def _wasm_limits(data: bytes, offset: int, end: int, tag: str, *, memory: bool) 
     _, offset = _wasm_u32(data, offset, end, tag)
     if flags & 0x1:
         _, offset = _wasm_u32(data, offset, end, tag)
+    return offset
+
+
+def _wasm_sleb(data: bytes, offset: int, end: int, tag: str, bits: int) -> int:
+    max_bytes = (bits + 6) // 7
+    for _ in range(max_bytes):
+        if offset >= end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        byte = data[offset]
+        offset += 1
+        if not byte & 0x80:
+            return offset
+    raise ValueError(f"native archive library format differs: {tag}")
+
+
+def _wasm_valtype(data: bytes, offset: int, end: int, tag: str) -> int:
+    if offset >= end or data[offset] not in WASM_VALUE_TYPES:
+        raise ValueError(f"native archive library format differs: {tag}")
+    return offset + 1
+
+
+def _wasm_reftype(data: bytes, offset: int, end: int, tag: str) -> int:
+    if offset >= end or data[offset] not in (0x6F, 0x70):
+        raise ValueError(f"native archive library format differs: {tag}")
+    return offset + 1
+
+
+def _wasm_const_expr(data: bytes, offset: int, end: int, tag: str) -> int:
+    while True:
+        if offset >= end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        opcode = data[offset]
+        offset += 1
+        if opcode == 0x0B:
+            return offset
+        if opcode == 0x41:
+            offset = _wasm_sleb(data, offset, end, tag, 32)
+        elif opcode == 0x42:
+            offset = _wasm_sleb(data, offset, end, tag, 64)
+        elif opcode == 0x43:
+            if offset + 4 > end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            offset += 4
+        elif opcode == 0x44:
+            if offset + 8 > end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            offset += 8
+        elif opcode in (0x23, 0xD2):
+            _, offset = _wasm_u32(data, offset, end, tag)
+        elif opcode == 0xD0:
+            offset = _wasm_sleb(data, offset, end, tag, 33)
+        elif opcode in (0x6A, 0x6B, 0x6C, 0x7C, 0x7D, 0x7E):
+            pass
+        elif opcode == 0xFD:
+            subopcode, offset = _wasm_u32(data, offset, end, tag)
+            if subopcode != 0x0C or offset + 16 > end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            offset += 16
+        else:
+            raise ValueError(f"native archive library format differs: {tag}")
+
+
+def _wasm_func_indexes(data: bytes, offset: int, end: int, tag: str) -> int:
+    count, offset = _wasm_u32(data, offset, end, tag)
+    for _ in range(count):
+        _, offset = _wasm_u32(data, offset, end, tag)
+    return offset
+
+
+def _wasm_expr_vector(data: bytes, offset: int, end: int, tag: str) -> int:
+    count, offset = _wasm_u32(data, offset, end, tag)
+    for _ in range(count):
+        offset = _wasm_const_expr(data, offset, end, tag)
     return offset
 
 
@@ -382,6 +458,20 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
             name_size, position = _wasm_u32(data, offset, end, tag)
             if position + name_size > end:
                 raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 1:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                if position >= end or data[position] != 0x60:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                position += 1
+                params, position = _wasm_u32(data, position, end, tag)
+                for _ in range(params):
+                    position = _wasm_valtype(data, position, end, tag)
+                results, position = _wasm_u32(data, position, end, tag)
+                for _ in range(results):
+                    position = _wasm_valtype(data, position, end, tag)
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 2:
             count, position = _wasm_u32(data, offset, end, tag)
             for _ in range(count):
@@ -398,16 +488,15 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 if kind == 0:
                     _, position = _wasm_u32(data, position, end, tag)
                 elif kind == 1:
-                    if position >= end:
-                        raise ValueError(f"native archive library format differs: {tag}")
-                    position = _wasm_limits(data, position + 1, end, tag, memory=False)
+                    position = _wasm_limits(data, _wasm_reftype(data, position, end, tag), end, tag, memory=False)
                 elif kind == 2:
                     position = _wasm_limits(data, position, end, tag, memory=True)
                     memories += 1
                 elif kind == 3:
-                    if position + 2 > end:
+                    position = _wasm_valtype(data, position, end, tag)
+                    if position >= end or data[position] not in (0, 1):
                         raise ValueError(f"native archive library format differs: {tag}")
-                    position += 2
+                    position += 1
                 elif kind == 4:
                     if position >= end:
                         raise ValueError(f"native archive library format differs: {tag}")
@@ -416,11 +505,32 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                     raise ValueError(f"native archive library format differs: {tag}")
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 3:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                _, position = _wasm_u32(data, position, end, tag)
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 4:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                position = _wasm_limits(data, _wasm_reftype(data, position, end, tag), end, tag, memory=False)
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 5:
             count, position = _wasm_u32(data, offset, end, tag)
             for _ in range(count):
                 position = _wasm_limits(data, position, end, tag, memory=True)
                 memories += 1
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 6:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                position = _wasm_valtype(data, position, end, tag)
+                if position >= end or data[position] not in (0, 1):
+                    raise ValueError(f"native archive library format differs: {tag}")
+                position = _wasm_const_expr(data, position + 1, end, tag)
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 7:
@@ -435,26 +545,80 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                     raise ValueError(f"native archive library format differs: {tag}")
                 kind = data[position]
                 position += 1
+                if kind > 4:
+                    raise ValueError(f"native archive library format differs: {tag}")
                 _, position = _wasm_u32(data, position, end, tag)
                 if name == b"gdext_rust_init" and kind == 0:
                     has_entry = True
-            if position != end:
-                raise ValueError(f"native archive library format differs: {tag}")
-        elif section_id == 3:
-            count, position = _wasm_u32(data, offset, end, tag)
-            for _ in range(count):
-                _, position = _wasm_u32(data, position, end, tag)
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
         elif section_id in (8, 12):
             _, position = _wasm_u32(data, offset, end, tag)
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 9:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                flags, position = _wasm_u32(data, position, end, tag)
+                if flags == 0:
+                    position = _wasm_func_indexes(data, _wasm_const_expr(data, position, end, tag), end, tag)
+                elif flags == 1:
+                    if position >= end or data[position] != 0:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position = _wasm_func_indexes(data, position + 1, end, tag)
+                elif flags == 2:
+                    _, position = _wasm_u32(data, position, end, tag)
+                    position = _wasm_const_expr(data, position, end, tag)
+                    if position >= end or data[position] != 0:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position = _wasm_func_indexes(data, position + 1, end, tag)
+                elif flags == 3:
+                    if position >= end or data[position] != 0:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position = _wasm_func_indexes(data, position + 1, end, tag)
+                elif flags == 4:
+                    position = _wasm_expr_vector(data, _wasm_const_expr(data, position, end, tag), end, tag)
+                elif flags == 5:
+                    position = _wasm_expr_vector(data, _wasm_reftype(data, position, end, tag), end, tag)
+                elif flags == 6:
+                    _, position = _wasm_u32(data, position, end, tag)
+                    position = _wasm_const_expr(data, position, end, tag)
+                    position = _wasm_expr_vector(data, _wasm_reftype(data, position, end, tag), end, tag)
+                elif flags == 7:
+                    position = _wasm_expr_vector(data, _wasm_reftype(data, position, end, tag), end, tag)
+                else:
+                    raise ValueError(f"native archive library format differs: {tag}")
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 10:
             count, position = _wasm_u32(data, offset, end, tag)
             for _ in range(count):
                 body_size, position = _wasm_u32(data, position, end, tag)
-                position += body_size
+                body_end = position + body_size
+                if body_end > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                local_count, body_position = _wasm_u32(data, position, body_end, tag)
+                for _ in range(local_count):
+                    _, body_position = _wasm_u32(data, body_position, body_end, tag)
+                    body_position = _wasm_valtype(data, body_position, body_end, tag)
+                if body_position >= body_end or data[body_end - 1] != 0x0B:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                position = body_end
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 11:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                flags, position = _wasm_u32(data, position, end, tag)
+                if flags == 0:
+                    position = _wasm_const_expr(data, position, end, tag)
+                elif flags == 2:
+                    _, position = _wasm_u32(data, position, end, tag)
+                    position = _wasm_const_expr(data, position, end, tag)
+                elif flags != 1:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                length, position = _wasm_u32(data, position, end, tag)
+                position += length
                 if position > end:
                     raise ValueError(f"native archive library format differs: {tag}")
             if position != end:

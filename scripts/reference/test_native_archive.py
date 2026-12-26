@@ -138,16 +138,26 @@ def wasm_section(section_id, payload):
     return bytes([section_id]) + wasm_u32(len(payload)) + payload
 
 
-def wasm_library(*, shared=False, memory=True, export=True, trailing=b""):
-    sections = [wasm_section(1, b"\x01\x60\x00\x00")]
+def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malformed=None):
+    type_payload = b"\x01\x60\x00\x00" if malformed != "type" else b"\x01\x00"
+    sections = [wasm_section(1, type_payload)]
     if memory:
         import_payload = b"\x01\x03env\x06memory\x02" + wasm_u32(2 if shared else 0) + b"\x01"
         sections.append(wasm_section(2, import_payload))
     sections.append(wasm_section(3, b"\x01\x00"))
+    table_payload = b"\x01\x70\x00\x01" if malformed != "table" else b"\x01\x70\x00"
+    sections.append(wasm_section(4, table_payload))
+    global_payload = b"\x01\x7f\x00\x41\x00\x0b" if malformed != "global" else b"\x01\x7f\x00\x41\x00"
+    sections.append(wasm_section(6, global_payload))
     if export:
         name = b"gdext_rust_init"
         sections.append(wasm_section(7, b"\x01" + wasm_u32(len(name)) + name + b"\x00\x00"))
+    element_payload = b"\x01\x00\x41\x00\x0b\x01\x00" if malformed != "element" else b"\x01\x08"
+    sections.append(wasm_section(9, element_payload))
+    sections.append(wasm_section(12, b"\x01"))
     sections.append(wasm_section(10, b"\x01\x02\x00\x0b"))
+    data_payload = b"\x01\x00\x41\x00\x0b\x01\x00" if malformed != "data" else b"\x01\x00\x41\x00\x0b"
+    sections.append(wasm_section(11, data_payload))
     return b"\x00asm" + (1).to_bytes(4, "little") + b"".join(sections) + trailing
 
 
@@ -349,6 +359,11 @@ class NativeArchiveTests(unittest.TestCase):
             ("wasm-no-entry", "web", wasm_path, wasm_library(export=False), "format differs"),
             ("wasm-trailing", "web", wasm_path, wasm_library(trailing=b"\x01"), "format differs"),
             ("wasm-truncated", "web", wasm_path, wasm_library()[:-2], "format differs"),
+            ("wasm-bad-type", "web", wasm_path, wasm_library(malformed="type"), "format differs"),
+            ("wasm-bad-table", "web", wasm_path, wasm_library(malformed="table"), "format differs"),
+            ("wasm-bad-global", "web", wasm_path, wasm_library(malformed="global"), "format differs"),
+            ("wasm-bad-element", "web", wasm_path, wasm_library(malformed="element"), "format differs"),
+            ("wasm-bad-data", "web", wasm_path, wasm_library(malformed="data"), "format differs"),
         )
         for name, target, path, data, message in cases:
             with self.subTest(case=name):
