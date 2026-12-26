@@ -90,20 +90,28 @@ func configure(slots: int, max_bytes: int, max_prediction: int, check_distance: 
 
 
 func begin_save(frame: int) -> SaveRequest:
-	var code: int = _access_code(frame)
+	var code: int = _open_save(frame)
 	if code != Code.OK:
 		return SaveRequest.new(code)
+	var result: SaveRequest = SaveRequest.new(Code.OK)
+	result.frame = _save_frame
+	result.generation = _save_generation
+	result.writer = _writer
+	return result
+
+
+## Open the session save writer without the public request wrapper.
+func _open_save(frame: int) -> int:
+	var code: int = _access_code(frame)
+	if code != Code.OK:
+		return code
 	if _next_generation == 9223372036854775807:
-		return SaveRequest.new(Code.HISTORY_UNAVAILABLE)
+		return Code.HISTORY_UNAVAILABLE
 	_next_generation += 1
 	_save_frame = frame
 	_save_generation = _next_generation
 	_writer = Writer.new(_max_bytes)
-	var result: SaveRequest = SaveRequest.new(Code.OK)
-	result.frame = frame
-	result.generation = _save_generation
-	result.writer = _writer
-	return result
+	return Code.OK
 
 
 func finish_save(writer: Writer, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> int:
@@ -126,19 +134,28 @@ func finish_save(writer: Writer, callback_ok: bool, checksum: PackedByteArray = 
 
 
 func begin_load(frame: int, generation: int = -1) -> LoadRequest:
-	var code: int = _access_code(frame)
+	var code: int = _open_load(frame, generation)
 	if code != Code.OK:
 		return LoadRequest.new(code)
-	var slot: Slot = _slot_for(frame, generation)
-	if slot == null:
-		return LoadRequest.new(Code.HISTORY_UNAVAILABLE)
-	_reader = Reader.new(slot.bytes, true)
+	var slot: Slot = _slots[frame % _slots.size()]
 	var result: LoadRequest = LoadRequest.new(Code.OK)
 	result.frame = frame
 	result.generation = slot.generation
 	result.checksum = slot.checksum.duplicate()
 	result.reader = _reader
 	return result
+
+
+## Open the session load reader without the public request wrapper or checksum copy.
+func _open_load(frame: int, generation: int = -1) -> int:
+	var code: int = _access_code(frame)
+	if code != Code.OK:
+		return code
+	var slot: Slot = _slot_for(frame, generation)
+	if slot == null:
+		return Code.HISTORY_UNAVAILABLE
+	_reader = Reader.new(slot.bytes, true)
+	return Code.OK
 
 
 func finish_load(reader: Reader, callback_ok: bool) -> int:

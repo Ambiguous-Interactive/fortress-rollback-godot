@@ -113,10 +113,15 @@ func configure(config: Config) -> int:
 
 
 func poll(now_us: int) -> Types.Result:
+	return Types.Result.new(_poll_time_code(now_us))
+
+
+## Code-only poll that records the accepted time; public poll() owns its Result.
+func _poll_time_code(now_us: int) -> int:
 	var code: int = _poll_code(now_us)
 	if code == Code.OK:
 		_time = now_us
-	return Types.Result.new(code)
+	return code
 
 
 func _poll_code(now_us: int) -> int:
@@ -147,56 +152,66 @@ func validate_local_input(player: int, sample_frame: int, bytes: PackedByteArray
 
 ## Identical current samples are idempotent while stalled; conflicts preserve input.
 func submit_local_input(player: int, sample_frame: int, bytes: PackedByteArray) -> Types.Result:
+	var code: int = _submit_local_input_code(player, sample_frame, bytes)
+	var result: Types.Result = Types.Result.new(code)
+	if code == Code.OK:
+		result.value = _received[player]
+	elif code == Code.INPUT_ALREADY_SUBMITTED:
+		result.value = -1
+	return result
+
+
+## Code-only local sample path for built-in driver and peer steps; public submit_local_input() owns its Result.
+func _submit_local_input_code(player: int, sample_frame: int, bytes: PackedByteArray) -> int:
 	var code: int = validate_local_input(player, sample_frame, bytes)
 	if code != Code.OK:
-		var rejected: Types.Result = Types.Result.new(code)
-		rejected.value = -1 if code == Code.INPUT_ALREADY_SUBMITTED else 0
-		return rejected
+		return code
 	if not _samples[player].is_empty():
-		var repeated: Types.Result = Types.Result.new(Code.OK)
-		repeated.value = _received[player]
-		return repeated
+		return Code.OK
 	var queue: Queue = _queues[player]
 	var delay: int = queue.frame_delay()
 	var input_code: int = queue._add_input_code(sample_frame, bytes, _floor())
 	if input_code != Queue.Code.OK:
-		return Types.Result.new(Code.INPUT_FAILED)
+		return Code.INPUT_FAILED
 	_samples[player] = bytes.duplicate()
 	_received[player] = queue._frozen_frame if queue._frozen else sample_frame + delay
-	var submitted: Types.Result = Types.Result.new(Code.OK)
-	submitted.value = _received[player]
-	return submitted
+	return Code.OK
 
 
 ## External-input core seam, without transport or P2P handshake guarantees.
 ## Actual remote frames are sequential and immutable; retained identical repeats are idempotent.
 func receive_input(player: int, frame: int, bytes: PackedByteArray) -> Types.Result:
+	return Types.Result.new(_receive_input_code(player, frame, bytes))
+
+
+## Code-only remote sample path for built-in peer receive; public receive_input() owns its Result.
+func _receive_input_code(player: int, frame: int, bytes: PackedByteArray) -> int:
 	var code: int = _mutation_code()
 	if code != Code.OK:
-		return Types.Result.new(code)
+		return code
 	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) != 0:
-		return Types.Result.new(Code.INVALID_PLAYER)
+		return Code.INVALID_PLAYER
 	var floor: int = _floor()
 	if frame < 0 or frame > Queue.FRAME_MAX or frame < floor:
-		return Types.Result.new(Code.INVALID_FRAME)
+		return Code.INVALID_FRAME
 	if bytes.size() != _config.input_width:
-		return Types.Result.new(Code.INPUT_WIDTH)
+		return Code.INPUT_WIDTH
 	if _frozen_frames[player] != -1:
 		# A dropped slot ignores later inputs; the frozen value keeps every survivor aligned.
-		return Types.Result.new(Code.OK)
+		return Code.OK
 	if frame <= _received[player]:
 		var existing: Queue.Result = _queues[player].retained_confirmed_input(frame)
-		return Types.Result.new(Code.OK if existing.code == Queue.Code.OK and existing.bytes == bytes else Code.INPUT_ALREADY_SUBMITTED)
+		return Code.OK if existing.code == Queue.Code.OK and existing.bytes == bytes else Code.INPUT_ALREADY_SUBMITTED
 	var expected: int = _remote_starts[player] if player < _remote_starts.size() and _remote_starts[player] >= 0 else _config.input_delay
 	if frame != _received[player] + 1 and not (_received[player] == -1 and frame == expected):
-		return Types.Result.new(Code.INVALID_FRAME)
+		return Code.INVALID_FRAME
 	# Input delay applies to local samples, not already scheduled remote frames.
 	var queue: Queue = _queues[player]
 	var input_code: int = queue._add_input_code(frame - queue.frame_delay(), bytes, floor)
 	if input_code != Queue.Code.OK:
-		return Types.Result.new(Code.INPUT_FAILED)
+		return Code.INPUT_FAILED
 	_received[player] = queue._frozen_frame if queue._frozen else frame
-	return Types.Result.new(Code.OK)
+	return Code.OK
 
 
 ## Check a remote donor's retained overlap and missing suffix without changing history.
@@ -818,31 +833,30 @@ func _next_request(batch_id: int) -> Types.Request:
 	request.batch_id = _batch_id
 	request.request_id = _index
 	if step.x == Kind.SAVE:
-		var saved: History.SaveRequest = _history.begin_save(step.y)
-		if saved.code != History.Code.OK:
+		if _history._open_save(step.y) != History.Code.OK:
 			_fatal(Code.SNAPSHOT_FAILED, step.y, step.x)
 			return null
-		_writer = saved.writer
+		_writer = _history._writer
 		request.writer = _writer
 	elif step.x == Kind.LOAD:
-		var loaded: History.LoadRequest = _history.begin_load(step.y)
-		if loaded.code != History.Code.OK:
+		if _history._open_load(step.y) != History.Code.OK:
 			_fatal(Code.HISTORY_UNAVAILABLE, step.y, step.x)
 			return null
-		_reader = loaded.reader
+		_reader = _history._reader
 		request.reader = _reader
 	else:
-		var input_bytes: Array[PackedByteArray] = []
-		input_bytes.resize(_queues.size())
-		var input_statuses: PackedInt32Array = PackedInt32Array()
-		input_statuses.resize(_queues.size())
+		var inputs: Types.FrameInputs = Types.FrameInputs.new()
+		inputs._bytes.resize(_queues.size())
+		inputs._statuses.resize(_queues.size())
 		for player: int in range(_queues.size()):
-			var input_code: int = _queues[player]._read_input_into(step.y, input_bytes, input_statuses, player)
+			var input_code: int = _queues[player]._read_input_into(step.y, inputs._bytes, inputs._statuses, player)
 			if input_code != Queue.Code.OK:
 				_fatal(Code.HISTORY_UNAVAILABLE, step.y, step.x)
 				return null
-			input_statuses[player] = _input_status(player, step.y, input_statuses[player])
-		_inputs = Types.FrameInputs.new(input_bytes, input_statuses)
+			# The queue returns a private snapshot reference; the public row owns its samples.
+			inputs._bytes[player] = inputs._bytes[player].duplicate()
+			inputs._statuses[player] = _input_status(player, step.y, inputs._statuses[player])
+		_inputs = inputs
 		request.inputs = _inputs
 	_active = request
 	return request

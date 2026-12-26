@@ -31,6 +31,22 @@ class EndNotificationInputSession:
 			receive_input(1, 0, PackedByteArray([0]))
 
 
+class DispatchCountingSession:
+	extends Session
+	var polls: int = 0
+	var submissions: int = 0
+
+
+	func poll(now_us: int) -> Types.Result:
+		polls += 1
+		return super.poll(now_us)
+
+
+	func submit_local_input(player: int, sample_frame: int, bytes: PackedByteArray) -> Types.Result:
+		submissions += 1
+		return super.submit_local_input(player, sample_frame, bytes)
+
+
 class Game:
 	extends RefCounted
 	var value: int = 0
@@ -278,6 +294,12 @@ func _parity(context: RefCounted) -> void:
 	var custom_step: Driver.StepResult = custom_driver.step(0, _samples(0))
 	context.equal(custom_step.frame_after, 1, "a custom session can drive the first frame")
 	context.equal(custom_session.acknowledgements.size(), 2, "a custom session receives each public acknowledgement")
+	var dispatch_session: DispatchCountingSession = DispatchCountingSession.new()
+	_session(dispatch_session)
+	var dispatch_driver: Driver = Driver.new(dispatch_session, Game.new())
+	context.equal(dispatch_driver.step(0, _samples(0)).code, Types.Code.OK, "a custom session still drives through public overrides")
+	context.equal(dispatch_session.polls, 1, "driver calls the public poll override")
+	context.equal(dispatch_session.submissions, 2, "driver calls the public sample override")
 
 
 func _reentry(context: RefCounted) -> void:
