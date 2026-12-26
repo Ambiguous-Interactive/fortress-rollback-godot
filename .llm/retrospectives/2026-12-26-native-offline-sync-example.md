@@ -28,7 +28,8 @@
 ## Review
 
 - Self-review: conditional `B` help text was fixed so projects without a native addon do not see an unavailable shortcut. Backend capability is checked before showing the control. Backend switches configure before terminating the prior match.
-- Adversarial review: pending final recorded disposition after clean PR feedback.
+- Fresh adversarial review of the feature diff reported no actionable findings.
+- Fresh-context re-review of the follow-up delta (`f3041dfc..e66e07ac`) reported no actionable findings; the help text and test assertion match backend availability.
 
 ## Prune Ledger
 
