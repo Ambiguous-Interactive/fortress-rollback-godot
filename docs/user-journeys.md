@@ -50,8 +50,8 @@ acceptance checks, not replacements for the full unit suites.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 132 | 4401 ms |
-| Godot 4.7.2 | 2 | 107 | 132 | 2980 ms |
+| Godot 4.3 | 2 | 107 | 132 | 4388 ms |
+| Godot 4.7.2 | 2 | 107 | 132 | 2861 ms |
 
 The durations above were measured on 2026-12-26 in the devcontainer; they are
 host-specific observations, not a CI threshold.
@@ -64,8 +64,8 @@ current published baseline is host-specific and was measured on 2026-12-26:
 
 | Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) | Codec p50 us (2 / 4 / 8) |
 | --- | --- | --- | --- |
-| Godot 4.7.2 | 29.1 / 39.3 / 59.8 | 46.0 / 60.9 / 91.0 | 16.7 / 20.5 / 26.5 |
-| Godot 4.3 | 43.3 / 56.4 / 77.9 | 65.3 / 82.8 / 120.5 | 19.7 / 24.1 / 30.3 |
+| Godot 4.7.2 | 29.3 / 39.2 / 60.5 | 45.5 / 62.1 / 91.9 | 16.5 / 19.7 / 25.2 |
+| Godot 4.3 | 41.8 / 55.4 / 78.4 | 65.4 / 86.5 / 116.3 | 20.9 / 23.3 / 31.4 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
 hot-path JSON receipts under `.cache/reference/results/`. The qualification
@@ -79,8 +79,8 @@ sample workload; p99 equals p95 with 15 samples):
 
 | Engine | Steady p95 us (2 / 4 / 8) | Rollback p95 us (2 / 4 / 8) | Codec p95 us (2 / 4 / 8) |
 | --- | --- | --- | --- |
-| Godot 4.7.2 | 30.8 / 40.3 / 60.9 | 48.1 / 63.0 / 93.6 | 17.6 / 21.3 / 26.9 |
-| Godot 4.3 | 44.3 / 57.0 / 82.9 | 66.4 / 85.7 / 170.8 | 20.4 / 24.7 / 34.6 |
+| Godot 4.7.2 | 30.1 / 40.1 / 64.9 | 48.3 / 66.2 / 95.3 | 17.5 / 20.5 / 26.4 |
+| Godot 4.3 | 43.3 / 57.7 / 82.4 | 68.8 / 88.8 / 123.0 | 21.1 / 24.5 / 33.1 |
 
 Path-specific allocation separation and 8,192-frame bounded-memory controls are
 published in the same [hot-path report](experiments/session-hot-path-performance.md#allocation-separation-and-long-run-memory-control).
