@@ -19,12 +19,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/gdextension"))
 import export
 import native_archive
-from export import ARCH
+from export import ARCH, HOST
 from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
-def elf_library(architecture, *, android=False, osabi=0):
+def elf_library(architecture, *, android=False, osabi=0, symbol=b"gdext_rust_init"):
     program_count = 3 if android else 2
     program_offset = 64
     payload_offset = program_offset + program_count * 56
@@ -35,7 +35,14 @@ def elf_library(architecture, *, android=False, osabi=0):
         note = len(name).to_bytes(4, "little") + len(description).to_bytes(4, "little")
         note += (1).to_bytes(4, "little") + name + description
     dynamic_offset = payload_offset + len(note)
-    total = dynamic_offset + 16
+    dynamic_size = 16
+    strings = b"\x00" + symbol + b"\x00"
+    strings_offset = dynamic_offset + dynamic_size
+    symbols_offset = strings_offset + len(strings)
+    symbols_size = 48
+    section_offset = symbols_offset + symbols_size
+    section_count = 3
+    total = section_offset + section_count * 64
     data = bytearray(total)
     data[:4] = b"\x7fELF"
     data[4] = 2
@@ -45,8 +52,11 @@ def elf_library(architecture, *, android=False, osabi=0):
     data[16:18] = (3).to_bytes(2, "little")
     data[18:20] = native_archive.ELF_MACHINES[architecture].to_bytes(2, "little")
     data[32:40] = program_offset.to_bytes(8, "little")
+    data[40:48] = section_offset.to_bytes(8, "little")
     data[54:56] = (56).to_bytes(2, "little")
     data[56:58] = program_count.to_bytes(2, "little")
+    data[58:60] = (64).to_bytes(2, "little")
+    data[60:62] = section_count.to_bytes(2, "little")
 
     def program(index, kind, flags, offset, file_size):
         base = program_offset + index * 56
@@ -58,16 +68,65 @@ def elf_library(architecture, *, android=False, osabi=0):
         data[base + 40:base + 48] = file_size.to_bytes(8, "little")
         data[base + 48:base + 56] = (0x1000).to_bytes(8, "little")
 
+    def section(index, kind, offset, size, link=0, entry_size=0, align=1):
+        base = section_offset + index * 64
+        data[base + 4:base + 8] = kind.to_bytes(4, "little")
+        data[base + 24:base + 32] = offset.to_bytes(8, "little")
+        data[base + 32:base + 40] = size.to_bytes(8, "little")
+        data[base + 40:base + 44] = link.to_bytes(4, "little")
+        data[base + 48:base + 56] = align.to_bytes(8, "little")
+        data[base + 56:base + 64] = entry_size.to_bytes(8, "little")
+
     program(0, 1, 5, 0, total)
-    program(1, 2, 6, dynamic_offset, 16)
+    program(1, 2, 6, dynamic_offset, dynamic_size)
     if android:
         data[payload_offset:payload_offset + len(note)] = note
         program(2, 4, 4, payload_offset, len(note))
+    data[strings_offset:strings_offset + len(strings)] = strings
+    symbol_entry = symbols_offset + 24
+    data[symbol_entry:symbol_entry + 4] = (1).to_bytes(4, "little")
+    data[symbol_entry + 4] = 0x12
+    data[symbol_entry + 6:symbol_entry + 8] = (1).to_bytes(2, "little")
+    data[symbol_entry + 8:symbol_entry + 16] = (1).to_bytes(8, "little")
+    section(1, 3, strings_offset, len(strings))
+    section(2, 11, symbols_offset, symbols_size, link=1, entry_size=24, align=8)
     return bytes(data)
 
 
-def pe_library(architecture):
-    data = bytearray(513)
+def elf_note_bomb(architecture):
+    note_headers = 40
+    notes = b"\x00" * 12 * 40
+    program_count = 2 + note_headers
+    program_offset = 64
+    notes_offset = program_offset + program_count * 56
+    dynamic_offset = notes_offset + len(notes)
+    total = dynamic_offset + 16
+    data = bytearray(total)
+    data[:4] = b"\x7fELF"
+    data[4] = 2
+    data[5] = 1
+    data[6] = 1
+    data[16:18] = (3).to_bytes(2, "little")
+    data[18:20] = native_archive.ELF_MACHINES[architecture].to_bytes(2, "little")
+    data[32:40] = program_offset.to_bytes(8, "little")
+    data[54:56] = (56).to_bytes(2, "little")
+    data[56:58] = program_count.to_bytes(2, "little")
+
+    def program(index, kind, offset, file_size):
+        base = program_offset + index * 56
+        data[base:base + 4] = kind.to_bytes(4, "little")
+        data[base + 8:base + 16] = offset.to_bytes(8, "little")
+        data[base + 32:base + 40] = file_size.to_bytes(8, "little")
+
+    program(0, 1, 0, total)
+    program(1, 2, dynamic_offset, 16)
+    for index in range(note_headers):
+        program(2 + index, 4, notes_offset, len(notes))
+    return bytes(data)
+
+
+def pe_library(architecture, *, symbol=b"gdext_rust_init"):
+    data = bytearray(512 + 0x200)
     data[:2] = b"MZ"
     data[0x3C:0x40] = (0x40).to_bytes(4, "little")
     data[0x40:0x44] = b"PE\0\0"
@@ -76,24 +135,53 @@ def pe_library(architecture):
     data[0x54:0x56] = (240).to_bytes(2, "little")
     data[0x56:0x58] = (0x2022).to_bytes(2, "little")
     data[0x58:0x5A] = (0x20B).to_bytes(2, "little")
+    data[0x58 + 112:0x58 + 116] = (0x1000).to_bytes(4, "little")
+    data[0x58 + 116:0x58 + 120] = (0x200).to_bytes(4, "little")
     section = 0x40 + 24 + 240
     data[section:section + 5] = b".text"
-    data[section + 8:section + 12] = (1).to_bytes(4, "little")
+    data[section + 8:section + 12] = (0x200).to_bytes(4, "little")
     data[section + 12:section + 16] = (0x1000).to_bytes(4, "little")
-    data[section + 16:section + 20] = (1).to_bytes(4, "little")
+    data[section + 16:section + 20] = (0x200).to_bytes(4, "little")
     data[section + 20:section + 24] = (512).to_bytes(4, "little")
     data[section + 36:section + 40] = (0x60000020).to_bytes(4, "little")
+    raw = 512
+    data[raw + 12:raw + 16] = (0x10C0).to_bytes(4, "little")
+    data[raw + 16:raw + 20] = (1).to_bytes(4, "little")
+    data[raw + 20:raw + 24] = (1).to_bytes(4, "little")
+    data[raw + 24:raw + 28] = (1).to_bytes(4, "little")
+    data[raw + 28:raw + 32] = (0x1040).to_bytes(4, "little")
+    data[raw + 32:raw + 36] = (0x1060).to_bytes(4, "little")
+    data[raw + 36:raw + 40] = (0x1080).to_bytes(4, "little")
+    data[raw + 0x40:raw + 0x44] = (0x1100).to_bytes(4, "little")
+    data[raw + 0x60:raw + 0x64] = (0x1090).to_bytes(4, "little")
+    data[raw + 0x90:raw + 0x90 + len(symbol) + 1] = symbol + b"\x00"
+    data[raw + 0xC0:raw + 0xCD] = b"fortress.dll\x00"
+    data[raw + 0x100] = 0xC3
     return bytes(data)
 
 
-def macho_thin(architecture, platform=1):
-    data = bytearray(128)
+def macho_export_trie(symbol):
+    edge = symbol + b"\x00"
+    prefix = b"\x00\x01" + edge
+    offset = len(prefix) + 1
+    encoded = wasm_u32(offset)
+    while len(prefix) + len(encoded) != offset:
+        offset = len(prefix) + len(encoded)
+        encoded = wasm_u32(offset)
+    return prefix + encoded + b"\x02\x00\x00\x00"
+
+
+def macho_thin(architecture, platform=1, symbol=b"gdext_rust_init"):
+    trie = macho_export_trie(symbol)
+    header_end = 32 + 24 + 72 + 48
+    total = header_end + len(trie)
+    data = bytearray(total)
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
     data[4:8] = cpu.to_bytes(4, "little")
     data[12:16] = (6).to_bytes(4, "little")
-    data[16:20] = (2).to_bytes(4, "little")
-    data[20:24] = (96).to_bytes(4, "little")
+    data[16:20] = (3).to_bytes(4, "little")
+    data[20:24] = (24 + 72 + 48).to_bytes(4, "little")
     data[32:36] = (0x32).to_bytes(4, "little")
     data[36:40] = (24).to_bytes(4, "little")
     data[40:44] = platform.to_bytes(4, "little")
@@ -101,15 +189,21 @@ def macho_thin(architecture, platform=1):
     data[segment:segment + 4] = (0x19).to_bytes(4, "little")
     data[segment + 4:segment + 8] = (72).to_bytes(4, "little")
     data[segment + 8:segment + 16] = b"__TEXT\0\0"
-    data[segment + 32:segment + 40] = (128).to_bytes(8, "little")
-    data[segment + 48:segment + 56] = (128).to_bytes(8, "little")
+    data[segment + 32:segment + 40] = total.to_bytes(8, "little")
+    data[segment + 48:segment + 56] = total.to_bytes(8, "little")
     data[segment + 56:segment + 60] = (5).to_bytes(4, "little")
     data[segment + 60:segment + 64] = (5).to_bytes(4, "little")
+    info = segment + 72
+    data[info:info + 4] = (0x80000022).to_bytes(4, "little")
+    data[info + 4:info + 8] = (48).to_bytes(4, "little")
+    data[info + 40:info + 44] = header_end.to_bytes(4, "little")
+    data[info + 44:info + 48] = len(trie).to_bytes(4, "little")
+    data[header_end:] = trie
     return bytes(data)
 
 
-def macho_fat(architectures, platform=1):
-    slices = [(architecture, macho_thin(architecture, platform)) for architecture in architectures]
+def macho_fat(architectures, platform=1, symbol=b"gdext_rust_init"):
+    slices = [(architecture, macho_thin(architecture, platform, symbol)) for architecture in architectures]
     entries = bytearray()
     payload = bytearray()
     offset = 8 + 20 * len(slices)
@@ -138,7 +232,7 @@ def wasm_section(section_id, payload):
     return bytes([section_id]) + wasm_u32(len(payload)) + payload
 
 
-def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malformed=None):
+def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malformed=None, entry_index=0, code=True):
     type_payload = b"\x01\x60\x00\x00" if malformed != "type" else b"\x01\x00"
     sections = [wasm_section(1, type_payload)]
     if memory:
@@ -151,11 +245,12 @@ def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malfor
     sections.append(wasm_section(6, global_payload))
     if export:
         name = b"gdext_rust_init"
-        sections.append(wasm_section(7, b"\x01" + wasm_u32(len(name)) + name + b"\x00\x00"))
+        sections.append(wasm_section(7, b"\x01" + wasm_u32(len(name)) + name + b"\x00" + wasm_u32(entry_index)))
     element_payload = b"\x01\x00\x41\x00\x0b\x01\x00" if malformed != "element" else b"\x01\x08"
     sections.append(wasm_section(9, element_payload))
     sections.append(wasm_section(12, b"\x01"))
-    sections.append(wasm_section(10, b"\x01\x02\x00\x0b"))
+    if code:
+        sections.append(wasm_section(10, b"\x01\x02\x00\x0b"))
     data_payload = b"\x01\x00\x41\x00\x0b\x01\x00" if malformed != "data" else b"\x01\x00\x41\x00\x0b"
     sections.append(wasm_section(11, data_payload))
     return b"\x00asm" + (1).to_bytes(4, "little") + b"".join(sections) + trailing
@@ -201,15 +296,15 @@ def ios_plist(libraries=None, package_type="XFWK", format_version="1.0"):
     }, fmt=plistlib.FMT_XML)
 
 
-def ios_library_bytes(relative):
+def ios_library_bytes(relative, *, symbol=b"gdext_rust_init"):
     if relative == "Info.plist":
         return ios_plist()
     if relative.startswith("ios-arm64-simulator/"):
-        return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios-simulator"])
-    return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios"])
+        return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios-simulator"], symbol=symbol)
+    return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios"], symbol=symbol)
 
 
-def native_members(root=ROOT, target="web", architecture=ARCH):
+def native_members(root=ROOT, target="web", architecture=ARCH, host=HOST):
     runtime = runtime_snapshot(root)
     license_bytes = (root / "docs/reference/licenses/fortress-LICENSE-MIT").read_bytes()
     notice = (root / "experiments/gdextension/project/addons/fortress_native/NOTICE.txt").read_bytes()
@@ -220,17 +315,22 @@ def native_members(root=ROOT, target="web", architecture=ARCH):
         libraries[tag] = f"res://addons/fortress_native/{relative}"
         members[f"addons/fortress_native/{relative}"] = library_bytes(tag) if data is None else data
 
+    host_relative = {
+        "linux": "libfortress_gdextension_experiment.so",
+        "macos": "libfortress_gdextension_experiment.dylib",
+        "windows": "fortress_gdextension_experiment.dll",
+    }[host]
     if target == "linux":
         add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
     elif target == "web":
-        add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
+        add_library(f"{host}.{architecture}", host_relative)
         add_library("web.wasm32", "fortress_gdextension_experiment.wasm")
     elif target == "macos":
         add_library("macos", "libfortress_gdextension_experiment.dylib")
     elif target == "windows":
         add_library(f"windows.{architecture}", "fortress_gdextension_experiment.dll")
     elif target == "android":
-        add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
+        add_library(f"{host}.{architecture}", host_relative)
         add_library("android.arm64", "android.arm64/libfortress_gdextension_experiment.so")
         add_library("android.x86_64", "android.x86_64/libfortress_gdextension_experiment.so")
     elif target == "ios":
@@ -265,9 +365,9 @@ class NativeArchiveTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.archive = self.root / "addon.zip"
 
-    def validate(self, members, target="web", architecture=ARCH):
+    def validate(self, members, target="web", architecture=ARCH, host=HOST):
         write_archive(self.archive, members)
-        return validate_archive(self.archive, root=ROOT, target=target, architecture=architecture)
+        return validate_archive(self.archive, root=ROOT, target=target, architecture=architecture, host=host)
 
     def test_valid_target_archives_pass(self):
         for target in ("linux", "web", "macos", "windows", "android", "ios"):
@@ -299,12 +399,16 @@ class NativeArchiveTests(unittest.TestCase):
              linux, elf_library("arm64", android=True), "platform differs"),
             ("linux-freebsd", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
              linux, elf_library("arm64", osabi=9), "platform differs"),
+            ("linux-missing-entry", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
+             linux, elf_library("arm64", symbol=b"other"), "entry symbol"),
             ("android-linux", native_members(ROOT, "android", "arm64"), "android", "arm64",
              android_arm64, elf_library("arm64"), "platform differs"),
             ("windows-arm64", native_members(ROOT, "windows", "arm64"), "windows", "arm64",
              windows, library_bytes("windows.x86_64"), "architecture differs"),
             ("windows-junk", native_members(ROOT, "windows", "x86_64"), "windows", "x86_64",
              windows, b"not-pe", "format differs"),
+            ("windows-missing-entry", native_members(ROOT, "windows", "x86_64"), "windows", "x86_64",
+             windows, pe_library("x86_64", symbol=b"other"), "entry symbol"),
             ("wasm-version", native_members(ROOT), "web", ARCH,
              wasm, b"\x00asm\x02\x00\x00\x00", "format differs"),
             ("wasm-junk", native_members(ROOT), "web", ARCH,
@@ -315,12 +419,16 @@ class NativeArchiveTests(unittest.TestCase):
              macos, macho_fat(("arm64", "x86_64"), platform=7), "platform differs"),
             ("macos-junk", native_members(ROOT, "macos"), "macos", ARCH,
              macos, b"not-macho", "format differs"),
+            ("macos-missing-entry", native_members(ROOT, "macos"), "macos", ARCH,
+             macos, macho_fat(("arm64", "x86_64"), symbol=b"other"), "entry symbol"),
             ("ios-simulator-arch", native_members(ROOT, "ios"), "ios", ARCH,
              ios_simulator, macho_thin("x86_64", platform=7), "architecture differs"),
             ("ios-device-as-simulator", native_members(ROOT, "ios"), "ios", ARCH,
              ios_simulator, macho_thin("arm64", platform=2), "platform differs"),
             ("ios-simulator-as-device", native_members(ROOT, "ios"), "ios", ARCH,
              f"{ios_root}/ios-arm64/libfortress_gdextension_experiment.dylib", macho_thin("arm64", platform=7), "platform differs"),
+            ("ios-missing-entry", native_members(ROOT, "ios"), "ios", ARCH,
+             ios_simulator, macho_thin("arm64", platform=7, symbol=b"other"), "entry symbol"),
             ("android-arm64", native_members(ROOT, "android"), "android", ARCH,
              android_arm64, library_bytes("android.x86_64"), "architecture differs"),
         )
@@ -364,6 +472,9 @@ class NativeArchiveTests(unittest.TestCase):
             ("wasm-bad-global", "web", wasm_path, wasm_library(malformed="global"), "format differs"),
             ("wasm-bad-element", "web", wasm_path, wasm_library(malformed="element"), "format differs"),
             ("wasm-bad-data", "web", wasm_path, wasm_library(malformed="data"), "format differs"),
+            ("wasm-bad-export-index", "web", wasm_path, wasm_library(entry_index=1), "format differs"),
+            ("wasm-missing-code", "web", wasm_path, wasm_library(code=False), "format differs"),
+            ("elf-note-budget", "linux", linux_path, elf_note_bomb(ARCH), "format differs"),
         )
         for name, target, path, data, message in cases:
             with self.subTest(case=name):
@@ -371,6 +482,14 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target)
+
+    def test_host_os_mismatch_fails(self):
+        members = native_members(ROOT, "web", "x86_64", host="macos")
+        with self.assertRaisesRegex(ValueError, "web library set differs"):
+            self.validate(members, "web", "x86_64", host="linux")
+        members = native_members(ROOT, "android", "x86_64", host="macos")
+        with self.assertRaisesRegex(ValueError, "android library set differs"):
+            self.validate(members, "android", "x86_64", host="linux")
 
     def test_xcframework_plist_metadata_is_validated(self):
         plist_path = "addons/fortress_native/fortress_gdextension_experiment.xcframework/Info.plist"

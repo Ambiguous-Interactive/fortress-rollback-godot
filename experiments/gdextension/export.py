@@ -90,7 +90,7 @@ def install_package(project, archive_path, target):
             files[file.relative_to(project).as_posix()] = file.read_bytes()
     _write_archive(archive_path, files)
     try:
-        validated = validate_archive(archive_path, root=ROOT, target=target, architecture=ARCH)
+        validated = validate_archive(archive_path, root=ROOT, target=target, architecture=ARCH, host=HOST)
     except Exception:
         archive_path.unlink(missing_ok=True)
         raise

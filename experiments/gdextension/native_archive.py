@@ -129,6 +129,57 @@ def _validate_extra(extra: bytes, name: str) -> None:
         offset += 4 + size
 
 
+def _validate_elf_entry_symbol(data: bytes, tag: str) -> None:
+    section_offset = int.from_bytes(data[40:48], "little")
+    section_size = int.from_bytes(data[58:60], "little")
+    section_count = int.from_bytes(data[60:62], "little")
+    if section_count == 0 or section_size != 64 or section_offset < 64 or section_offset + section_count * section_size > len(data):
+        raise ValueError(f"native archive library format differs: {tag}")
+    dynsym = None
+    for index in range(section_count):
+        header = section_offset + index * section_size
+        kind = int.from_bytes(data[header + 4:header + 8], "little")
+        offset = int.from_bytes(data[header + 24:header + 32], "little")
+        size = int.from_bytes(data[header + 32:header + 40], "little")
+        link = int.from_bytes(data[header + 40:header + 44], "little")
+        entry_size = int.from_bytes(data[header + 56:header + 64], "little")
+        if kind != 8 and offset + size > len(data):
+            raise ValueError(f"native archive library format differs: {tag}")
+        if kind == 11:
+            if dynsym is not None or link >= section_count:
+                raise ValueError(f"native archive library format differs: {tag}")
+            dynsym = (offset, size, link, entry_size)
+    if dynsym is None:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
+    symbol_offset, symbol_size, link, entry_size = dynsym
+    if entry_size != 24 or symbol_size % 24 != 0:
+        raise ValueError(f"native archive library format differs: {tag}")
+    string_header = section_offset + link * section_size
+    string_type = int.from_bytes(data[string_header + 4:string_header + 8], "little")
+    string_offset = int.from_bytes(data[string_header + 24:string_header + 32], "little")
+    string_size = int.from_bytes(data[string_header + 32:string_header + 40], "little")
+    if string_type != 3 or string_offset + string_size > len(data):
+        raise ValueError(f"native archive library format differs: {tag}")
+    wanted = b"gdext_rust_init\x00"
+    found = False
+    for index in range(1, symbol_size // 24):
+        symbol = symbol_offset + index * 24
+        name_offset = int.from_bytes(data[symbol:symbol + 4], "little")
+        if name_offset + len(wanted) > string_size:
+            continue
+        if data[string_offset + name_offset:string_offset + name_offset + len(wanted)] != wanted:
+            continue
+        info = data[symbol + 4]
+        other = data[symbol + 5]
+        section_index = int.from_bytes(data[symbol + 6:symbol + 8], "little")
+        value = int.from_bytes(data[symbol + 8:symbol + 16], "little")
+        if (info >> 4) in (1, 2) and (other & 0x3) in (0, 3) and section_index != 0 and value != 0:
+            found = True
+            break
+    if not found:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
+
+
 def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
     if (
         len(data) < 64
@@ -151,6 +202,8 @@ def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
     loadable = 0
     dynamic = 0
     android_note = False
+    note_steps = 0
+    note_step_limit = len(data) // 12
     for index in range(program_count):
         header = program_offset + index * program_size
         kind = int.from_bytes(data[header:header + 4], "little")
@@ -166,6 +219,9 @@ def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
             position = offset
             end = offset + file_size
             while position < end:
+                note_steps += 1
+                if note_steps > note_step_limit:
+                    raise ValueError(f"native archive library format differs: {tag}")
                 if position + 12 > end:
                     raise ValueError(f"native archive library format differs: {tag}")
                 name_size = int.from_bytes(data[position:position + 4], "little")
@@ -188,6 +244,27 @@ def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
         raise ValueError(f"native archive library format differs: {tag}")
     if tag.startswith("android.") != android_note:
         raise ValueError(f"native archive library platform differs: {tag}")
+    _validate_elf_entry_symbol(data, tag)
+
+
+def _pe_rva_range(sections: list[tuple[int, int, int, int]], data: bytes, rva: int, size: int, tag: str) -> int:
+    for virtual, _, raw_pointer, raw_size in sections:
+        if virtual <= rva and rva + size <= virtual + raw_size:
+            offset = raw_pointer + (rva - virtual)
+            if offset + size <= len(data):
+                return offset
+    raise ValueError(f"native archive library format differs: {tag}")
+
+
+def _pe_rva_string(sections: list[tuple[int, int, int, int]], data: bytes, rva: int, tag: str) -> bytes:
+    for virtual, _, raw_pointer, raw_size in sections:
+        if virtual <= rva < virtual + raw_size:
+            offset = raw_pointer + (rva - virtual)
+            end = min(raw_pointer + raw_size, len(data))
+            terminator = data.find(b"\x00", offset, end)
+            if terminator >= 0:
+                return data[offset:terminator]
+    raise ValueError(f"native archive library format differs: {tag}")
 
 
 def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
@@ -209,16 +286,148 @@ def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
     if section_table + sections * 40 > len(data):
         raise ValueError(f"native archive library format differs: {tag}")
     raw_sections = 0
+    section_ranges: list[tuple[int, int, int, int]] = []
     for index in range(sections):
         section = section_table + index * 40
+        virtual_size = int.from_bytes(data[section + 8:section + 12], "little")
+        virtual_address = int.from_bytes(data[section + 12:section + 16], "little")
         raw_size = int.from_bytes(data[section + 16:section + 20], "little")
         raw_pointer = int.from_bytes(data[section + 20:section + 24], "little")
         if raw_size:
             if raw_pointer == 0 or raw_pointer + raw_size > len(data):
                 raise ValueError(f"native archive library format differs: {tag}")
             raw_sections += 1
+        section_ranges.append((virtual_address, virtual_size, raw_pointer, raw_size))
     if raw_sections == 0:
         raise ValueError(f"native archive library format differs: {tag}")
+    optional = offset + 24
+    export_rva = int.from_bytes(data[optional + 112:optional + 116], "little")
+    export_size = int.from_bytes(data[optional + 116:optional + 120], "little")
+    if export_rva == 0 or export_size < 40:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
+    export_offset = _pe_rva_range(section_ranges, data, export_rva, 40, tag)
+    function_count = int.from_bytes(data[export_offset + 20:export_offset + 24], "little")
+    name_count = int.from_bytes(data[export_offset + 24:export_offset + 28], "little")
+    function_rva = int.from_bytes(data[export_offset + 28:export_offset + 32], "little")
+    name_rva = int.from_bytes(data[export_offset + 32:export_offset + 36], "little")
+    ordinal_rva = int.from_bytes(data[export_offset + 36:export_offset + 40], "little")
+    if function_count == 0 or name_count == 0:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
+    functions_offset = _pe_rva_range(section_ranges, data, function_rva, function_count * 4, tag)
+    names_offset = _pe_rva_range(section_ranges, data, name_rva, name_count * 4, tag)
+    ordinals_offset = _pe_rva_range(section_ranges, data, ordinal_rva, name_count * 2, tag)
+    found = False
+    for index in range(name_count):
+        item_rva = int.from_bytes(data[names_offset + index * 4:names_offset + index * 4 + 4], "little")
+        name = _pe_rva_string(section_ranges, data, item_rva, tag)
+        if name != b"gdext_rust_init":
+            continue
+        ordinal = int.from_bytes(data[ordinals_offset + index * 2:ordinals_offset + index * 2 + 2], "little")
+        if ordinal >= function_count:
+            raise ValueError(f"native archive library format differs: {tag}")
+        entry_rva = int.from_bytes(data[functions_offset + ordinal * 4:functions_offset + ordinal * 4 + 4], "little")
+        if entry_rva == 0:
+            raise ValueError(f"native archive library entry symbol differs: {tag}")
+        found = True
+        break
+    if not found:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
+
+
+def _macho_uleb(data: bytes, offset: int, end: int, tag: str) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    for _ in range(10):
+        if offset >= end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            if value > 0xFFFFFFFFFFFFFFFF:
+                raise ValueError(f"native archive library format differs: {tag}")
+            return value, offset
+        shift += 7
+    raise ValueError(f"native archive library format differs: {tag}")
+
+
+def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
+    end = len(trie)
+    if end < 2:
+        raise ValueError(f"native archive library format differs: {tag}")
+    stack: list[tuple[int, bytes]] = [(0, b"")]
+    visited: set[int] = set()
+    found = False
+    while stack:
+        offset, prefix = stack.pop()
+        if offset >= end or offset in visited:
+            raise ValueError(f"native archive library format differs: {tag}")
+        visited.add(offset)
+        terminal_size, position = _macho_uleb(trie, offset, end, tag)
+        terminal_end = position + terminal_size
+        if terminal_end > end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        if terminal_size:
+            flags, payload = _macho_uleb(trie, position, terminal_end, tag)
+            if flags & 0x08:
+                _, payload = _macho_uleb(trie, payload, terminal_end, tag)
+                terminator = trie.find(b"\x00", payload, terminal_end)
+                if terminator < 0:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                payload = terminator + 1
+            else:
+                _, payload = _macho_uleb(trie, payload, terminal_end, tag)
+                if flags & 0x10:
+                    _, payload = _macho_uleb(trie, payload, terminal_end, tag)
+            if payload != terminal_end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            if prefix == target:
+                found = True
+        if terminal_end >= end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        child_count = trie[terminal_end]
+        position = terminal_end + 1
+        for _ in range(child_count):
+            terminator = trie.find(b"\x00", position, end)
+            if terminator <= position:
+                raise ValueError(f"native archive library format differs: {tag}")
+            edge = trie[position:terminator]
+            position = terminator + 1
+            child_offset, position = _macho_uleb(trie, position, end, tag)
+            if child_offset >= end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            stack.append((child_offset, prefix + edge))
+    return found
+
+
+def _macho_symtab_contains(
+    data: bytes,
+    start: int,
+    end: int,
+    symbol_offset: int,
+    symbol_count: int,
+    string_offset: int,
+    string_size: int,
+    target: bytes,
+    tag: str,
+) -> bool:
+    slice_size = end - start
+    if symbol_offset + symbol_count * 16 > slice_size or string_offset + string_size > slice_size:
+        raise ValueError(f"native archive library format differs: {tag}")
+    symbols_start = start + symbol_offset
+    strings_start = start + string_offset
+    wanted = target + b"\x00"
+    for index in range(symbol_count):
+        symbol = symbols_start + index * 16
+        name_index = int.from_bytes(data[symbol:symbol + 4], "little")
+        if name_index + len(wanted) > string_size:
+            continue
+        if data[strings_start + name_index:strings_start + name_index + len(wanted)] != wanted:
+            continue
+        kind = data[symbol + 4]
+        if (kind & 0x0E) == 0x0E and kind & 0x01 and not kind & 0x10 and not kind & 0xE0:
+            return True
+    return False
 
 
 def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[str, int]:
@@ -239,6 +448,8 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
     offset = start + 32
     platforms: list[int] = []
     loadable_segments = 0
+    exports: list[tuple[int, int]] = []
+    symtab: tuple[int, int, int, int] | None = None
     for _ in range(command_count):
         if offset + 8 > commands_end:
             raise ValueError(f"native archive library format differs: {tag}")
@@ -262,9 +473,55 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
                 raise ValueError(f"native archive library format differs: {tag}")
             if file_size > 0:
                 loadable_segments += 1
+        elif command in (0x22, 0x80000022):
+            if size < 48:
+                raise ValueError(f"native archive library format differs: {tag}")
+            export = (
+                int.from_bytes(data[offset + 40:offset + 44], "little"),
+                int.from_bytes(data[offset + 44:offset + 48], "little"),
+            )
+            if export[1]:
+                if exports and export not in exports:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                if not exports:
+                    exports.append(export)
+        elif command == 0x80000033:
+            if size < 16:
+                raise ValueError(f"native archive library format differs: {tag}")
+            export = (
+                int.from_bytes(data[offset + 8:offset + 12], "little"),
+                int.from_bytes(data[offset + 12:offset + 16], "little"),
+            )
+            if export[1]:
+                if exports and export not in exports:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                if not exports:
+                    exports.append(export)
+        elif command == 0x2:
+            if size < 24 or symtab is not None:
+                raise ValueError(f"native archive library format differs: {tag}")
+            symtab = (
+                int.from_bytes(data[offset + 8:offset + 12], "little"),
+                int.from_bytes(data[offset + 12:offset + 16], "little"),
+                int.from_bytes(data[offset + 16:offset + 20], "little"),
+                int.from_bytes(data[offset + 20:offset + 24], "little"),
+            )
         offset += size
     if offset != commands_end or len(platforms) != 1 or loadable_segments == 0:
         raise ValueError(f"native archive library format differs: {tag}")
+    target = b"gdext_rust_init"
+    if exports:
+        export_offset, export_size = exports[0]
+        if export_offset + export_size > end - start:
+            raise ValueError(f"native archive library format differs: {tag}")
+        trie = data[start + export_offset:start + export_offset + export_size]
+        if not _macho_export_contains(trie, target, tag):
+            raise ValueError(f"native archive library entry symbol differs: {tag}")
+    elif symtab is not None:
+        if not _macho_symtab_contains(data, start, end, *symtab, target, tag):
+            raise ValueError(f"native archive library entry symbol differs: {tag}")
+    else:
+        raise ValueError(f"native archive library entry symbol differs: {tag}")
     return architecture, platforms[0]
 
 
@@ -439,6 +696,9 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
     last_order = 0
     seen: set[int] = set()
     memories = 0
+    imported_functions = 0
+    defined_functions: int | None = None
+    code_entries: int | None = None
     has_entry = False
     while offset < len(data):
         section_id = data[offset]
@@ -487,6 +747,7 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 position += 1
                 if kind == 0:
                     _, position = _wasm_u32(data, position, end, tag)
+                    imported_functions += 1
                 elif kind == 1:
                     position = _wasm_limits(data, _wasm_reftype(data, position, end, tag), end, tag, memory=False)
                 elif kind == 2:
@@ -507,6 +768,7 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 3:
             count, position = _wasm_u32(data, offset, end, tag)
+            defined_functions = count
             for _ in range(count):
                 _, position = _wasm_u32(data, position, end, tag)
             if position != end:
@@ -547,8 +809,8 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 position += 1
                 if kind > 4:
                     raise ValueError(f"native archive library format differs: {tag}")
-                _, position = _wasm_u32(data, position, end, tag)
-                if name == b"gdext_rust_init" and kind == 0:
+                index_value, position = _wasm_u32(data, position, end, tag)
+                if name == b"gdext_rust_init" and kind == 0 and index_value < imported_functions + (defined_functions or 0):
                     has_entry = True
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
@@ -592,6 +854,7 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 raise ValueError(f"native archive library format differs: {tag}")
         elif section_id == 10:
             count, position = _wasm_u32(data, offset, end, tag)
+            code_entries = count
             for _ in range(count):
                 body_size, position = _wasm_u32(data, position, end, tag)
                 body_end = position + body_size
@@ -624,7 +887,7 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
         offset = end
-    if not seen or memories == 0 or not has_entry:
+    if (defined_functions or 0) != (code_entries or 0) or not seen or memories == 0 or not has_entry:
         raise ValueError(f"native archive library format differs: {tag}")
 
 
@@ -926,43 +1189,49 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
                 os.replace(stage / name, destination)
 
 
-def _validate_target_libraries(target: str, tags: set[str], architecture: str | None) -> None:
+def _validate_target_libraries(target: str, tags: set[str], architecture: str | None, host_os: str | None) -> None:
     if target == "linux":
         if len(tags) != 1 or not next(iter(tags)).startswith("linux."):
             raise ValueError("native archive linux library set differs")
         if architecture is not None and next(iter(tags)) != f"linux.{architecture}":
             raise ValueError("native archive linux library set differs")
     elif target == "web":
-        host = tags & HOST_TAGS
-        if "web.wasm32" not in tags or len(host) != 1 or len(tags) != 2:
+        host_tags = tags & HOST_TAGS
+        if "web.wasm32" not in tags or len(host_tags) != 1 or len(tags) != 2:
             raise ValueError("native archive web library set differs")
-        if architecture is not None and not next(iter(host)).endswith("." + architecture):
+        host_tag = next(iter(host_tags))
+        if architecture is not None and not host_tag.endswith("." + architecture):
+            raise ValueError("native archive web library set differs")
+        if host_os is not None and host_tag != f"{host_os}.{architecture}":
             raise ValueError("native archive web library set differs")
     elif target == "macos":
         if tags != {"macos"}:
             raise ValueError("native archive macos library set differs")
     elif target == "windows":
         windows = tags & {"windows.x86_64", "windows.arm64"}
-        host = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
-        if len(windows) != 1 or len(host) > 1 or len(tags) != 1 + len(host):
+        host_tags = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
+        if len(windows) != 1 or len(host_tags) > 1 or len(tags) != 1 + len(host_tags):
             raise ValueError("native archive windows library set differs")
         if architecture is not None:
-            if host:
-                if not next(iter(host)).endswith("." + architecture) or next(iter(windows)) != "windows.x86_64":
+            if host_tags:
+                if not next(iter(host_tags)).endswith("." + architecture) or next(iter(windows)) != "windows.x86_64":
                     raise ValueError("native archive windows library set differs")
             elif next(iter(windows)) != f"windows.{architecture}":
                 raise ValueError("native archive windows library set differs")
     elif target == "android":
-        host = tags & HOST_TAGS
-        if not {"android.arm64", "android.x86_64"}.issubset(tags) or len(host) != 1 or len(tags) != 3:
+        host_tags = tags & HOST_TAGS
+        if not {"android.arm64", "android.x86_64"}.issubset(tags) or len(host_tags) != 1 or len(tags) != 3:
             raise ValueError("native archive android library set differs")
-        if architecture is not None and not next(iter(host)).endswith("." + architecture):
+        host_tag = next(iter(host_tags))
+        if architecture is not None and not host_tag.endswith("." + architecture):
+            raise ValueError("native archive android library set differs")
+        if host_os is not None and host_tag != f"{host_os}.{architecture}":
             raise ValueError("native archive android library set differs")
     elif target == "ios":
-        host = tags & {"macos.arm64", "macos.x86_64"}
-        if "ios" not in tags or len(host) != 1 or len(tags) != 2:
+        host_tags = tags & {"macos.arm64", "macos.x86_64"}
+        if "ios" not in tags or len(host_tags) != 1 or len(tags) != 2:
             raise ValueError("native archive ios library set differs")
-        if architecture is not None and next(iter(host)) != f"macos.{architecture}":
+        if architecture is not None and next(iter(host_tags)) != f"macos.{architecture}":
             raise ValueError("native archive ios library set differs")
     else:
         raise ValueError(f"unsupported native target: {target}")
@@ -977,7 +1246,14 @@ def _check_prefix_conflicts(files: dict[str, bytes], directories: set[str]) -> N
                 raise ValueError(f"native archive path conflict: {prefix}")
 
 
-def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | None = None, architecture: str | None = None) -> dict[str, bytes]:
+def validate_archive(
+    archive_path: Path,
+    *,
+    root: Path = ROOT,
+    target: str | None = None,
+    architecture: str | None = None,
+    host: str | None = None,
+) -> dict[str, bytes]:
     """Return the archive's files after validating runtime, attribution and native libraries."""
     archive_path = Path(archive_path)
     root = Path(root)
@@ -1059,7 +1335,7 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
     if target is not None:
         if architecture is None:
             raise ValueError("native archive target validation requires an architecture")
-        _validate_target_libraries(target, set(libraries), architecture)
+        _validate_target_libraries(target, set(libraries), architecture, host)
     for tag, data in library_contents:
         _validate_library_content(tag, data)
     for data, platform in ios_libraries:
