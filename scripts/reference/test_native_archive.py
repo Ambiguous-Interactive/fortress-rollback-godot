@@ -23,6 +23,70 @@ from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
+def elf_library(architecture):
+    data = bytearray(64)
+    data[:4] = b"\x7fELF"
+    data[4] = 2
+    data[5] = 1
+    data[6] = 1
+    data[16:18] = (3).to_bytes(2, "little")
+    data[18:20] = native_archive.ELF_MACHINES[architecture].to_bytes(2, "little")
+    return bytes(data)
+
+
+def pe_library(architecture):
+    data = bytearray(0x60)
+    data[:2] = b"MZ"
+    data[0x3C:0x40] = (0x40).to_bytes(4, "little")
+    data[0x40:0x44] = b"PE\0\0"
+    data[0x44:0x46] = native_archive.PE_MACHINES[architecture].to_bytes(2, "little")
+    data[0x58:0x5A] = (0x20B).to_bytes(2, "little")
+    return bytes(data)
+
+
+def macho_thin(architecture):
+    data = bytearray(32)
+    data[:4] = native_archive.MACHO_THIN_MAGIC
+    cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
+    data[4:8] = cpu.to_bytes(4, "little")
+    data[12:16] = (6).to_bytes(4, "little")
+    return bytes(data)
+
+
+def macho_fat(architectures):
+    slices = [(architecture, macho_thin(architecture)) for architecture in architectures]
+    entries = bytearray()
+    payload = bytearray()
+    offset = 8 + 20 * len(slices)
+    for architecture, data in slices:
+        cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
+        entries += cpu.to_bytes(4, "big") + b"\x00" * 4 + offset.to_bytes(4, "big")
+        entries += len(data).to_bytes(4, "big") + b"\x00" * 4
+        payload += data
+        offset += len(data)
+    return b"\xca\xfe\xba\xbe" + len(slices).to_bytes(4, "big") + bytes(entries + payload)
+
+
+def library_bytes(tag):
+    if tag.startswith(("linux.", "android.")):
+        return elf_library(tag.rsplit(".", 1)[1])
+    if tag.startswith("windows."):
+        return pe_library(tag.rsplit(".", 1)[1])
+    if tag == "macos":
+        return macho_fat(("arm64", "x86_64"))
+    if tag in ("macos.arm64", "macos.x86_64"):
+        return macho_thin(tag.rsplit(".", 1)[1])
+    if tag == "web.wasm32":
+        return b"\x00asm" + (1).to_bytes(4, "little")
+    raise ValueError(tag)
+
+
+def ios_library_bytes(relative):
+    if relative == "Info.plist":
+        return b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"></plist>'
+    return macho_thin("arm64")
+
+
 def native_members(root=ROOT, target="web", architecture=ARCH):
     runtime = runtime_snapshot(root)
     license_bytes = (root / "docs/reference/licenses/fortress-LICENSE-MIT").read_bytes()
@@ -30,9 +94,9 @@ def native_members(root=ROOT, target="web", architecture=ARCH):
     members = dict(runtime)
     libraries = {}
 
-    def add_library(tag, relative, data=b"library-bytes") -> None:
+    def add_library(tag, relative, data=None) -> None:
         libraries[tag] = f"res://addons/fortress_native/{relative}"
-        members[f"addons/fortress_native/{relative}"] = data
+        members[f"addons/fortress_native/{relative}"] = library_bytes(tag) if data is None else data
 
     if target == "linux":
         add_library(f"linux.{architecture}", "libfortress_gdextension_experiment.so")
@@ -51,7 +115,7 @@ def native_members(root=ROOT, target="web", architecture=ARCH):
         add_library(f"macos.{architecture}", "libfortress_gdextension_experiment.dylib")
         libraries["ios"] = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"
         for relative in ("Info.plist", "ios-arm64/libfortress_gdextension_experiment.dylib", "ios-arm64-simulator/libfortress_gdextension_experiment.dylib"):
-            members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = b"ios-bytes"
+            members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = ios_library_bytes(relative)
     else:
         raise ValueError(target)
     manifest = (
@@ -89,6 +153,48 @@ class NativeArchiveTests(unittest.TestCase):
                 files = self.validate(native_members(ROOT, target), target)
                 self.assertIn("addons/fortress_native/fortress.gdextension", files)
                 self.assertIn("addons/fortress_rollback/core/native_driver.gd", files)
+
+    def test_valid_archives_pass_for_both_architectures(self):
+        for architecture in ("arm64", "x86_64"):
+            for target in ("linux", "web", "windows", "android", "ios"):
+                with self.subTest(architecture=architecture, target=target):
+                    self.validate(native_members(ROOT, target, architecture), target, architecture)
+
+    def test_library_binary_format_and_architecture_are_validated(self):
+        linux = "addons/fortress_native/libfortress_gdextension_experiment.so"
+        windows = "addons/fortress_native/fortress_gdextension_experiment.dll"
+        wasm = "addons/fortress_native/fortress_gdextension_experiment.wasm"
+        macos = "addons/fortress_native/libfortress_gdextension_experiment.dylib"
+        ios_root = "addons/fortress_native/fortress_gdextension_experiment.xcframework"
+        ios_simulator = f"{ios_root}/ios-arm64-simulator/libfortress_gdextension_experiment.dylib"
+        android_arm64 = "addons/fortress_native/android.arm64/libfortress_gdextension_experiment.so"
+        cases = (
+            ("linux-arm64", native_members(ROOT, "linux", "x86_64"), "linux", "x86_64",
+             linux, library_bytes("linux.arm64"), "architecture differs"),
+            ("linux-junk", native_members(ROOT, "linux", "x86_64"), "linux", "x86_64",
+             linux, b"not-elf", "format differs"),
+            ("windows-arm64", native_members(ROOT, "windows", "arm64"), "windows", "arm64",
+             windows, library_bytes("windows.x86_64"), "architecture differs"),
+            ("windows-junk", native_members(ROOT, "windows", "x86_64"), "windows", "x86_64",
+             windows, b"not-pe", "format differs"),
+            ("wasm-version", native_members(ROOT), "web", ARCH,
+             wasm, b"\x00asm\x02\x00\x00\x00", "format differs"),
+            ("wasm-junk", native_members(ROOT), "web", ARCH,
+             wasm, b"not-wasm", "format differs"),
+            ("macos-thin", native_members(ROOT, "macos"), "macos", ARCH,
+             macos, macho_thin("arm64"), "architecture differs"),
+            ("macos-junk", native_members(ROOT, "macos"), "macos", ARCH,
+             macos, b"not-macho", "format differs"),
+            ("ios-simulator", native_members(ROOT, "ios"), "ios", ARCH,
+             ios_simulator, macho_thin("x86_64"), "architecture differs"),
+            ("android-arm64", native_members(ROOT, "android"), "android", ARCH,
+             android_arm64, library_bytes("android.x86_64"), "architecture differs"),
+        )
+        for name, members, target, architecture, path, data, message in cases:
+            with self.subTest(case=name):
+                members[path] = data
+                with self.assertRaisesRegex(ValueError, message):
+                    self.validate(members, target, architecture)
 
     def test_normal_directory_entries_pass(self):
         members = native_members(ROOT)
@@ -233,7 +339,7 @@ class NativeArchiveTests(unittest.TestCase):
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         "[libraries]\n", '[libraries]\nios = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"\n').encode("utf-8")
                     for relative in ("Info.plist", "ios-arm64/libfortress_gdextension_experiment.dylib", "ios-arm64-simulator/libfortress_gdextension_experiment.dylib"):
-                        members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = b"ios-bytes"
+                        members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = ios_library_bytes(relative)
                 elif defect == "unquoted-entry":
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         'entry_symbol = "gdext_rust_init"', "entry_symbol = gdext_rust_init").encode("utf-8")
@@ -293,7 +399,7 @@ class NativeArchiveTests(unittest.TestCase):
                     "[libraries]\n",
                     f'[libraries]\n{host_tag} = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
                 ).encode("utf-8")
-                cross["addons/fortress_native/libfortress_gdextension_experiment.so"] = b"host"
+                cross["addons/fortress_native/libfortress_gdextension_experiment.so"] = library_bytes(host_tag)
                 self.validate(cross, "windows", architecture)
 
     def test_linux_architecture_mismatch_fails(self):
@@ -363,6 +469,23 @@ class NativeArchiveTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "follows a symlink"):
                     native_archive.extract_files(project, files, remove=removals)
                 self.assertEqual(list(outside.iterdir()), [])
+
+    def test_extract_rejects_symlinked_or_invalid_project_root(self):
+        files = self.validate(native_members(ROOT, "linux"), "linux")
+        outside = self.root / "real-project"
+        outside.mkdir()
+        project = self.root / "linked-project"
+        project.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "project must be an existing non-symlink directory"):
+            native_archive.extract_files(project, files)
+        self.assertEqual(list(outside.iterdir()), [])
+        missing = self.root / "missing-project"
+        with self.assertRaisesRegex(ValueError, "project must be an existing non-symlink directory"):
+            native_archive.extract_files(missing, files)
+        regular_file = self.root / "file-project"
+        regular_file.write_text("not a directory", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "project must be an existing non-symlink directory"):
+            native_archive.extract_files(regular_file, files)
 
     def test_unicode_path_extra_field_fails(self):
         raw = b"../../evil_library"
@@ -655,7 +778,7 @@ class NativePackageBuilderTests(unittest.TestCase):
         shutil.copyfile(ROOT / "experiments/gdextension/Cargo.toml", self.root / "experiments/gdextension/Cargo.toml")
         library = self.root / "cache/target/gdextension/release/libfortress_gdextension_experiment.so"
         library.parent.mkdir(parents=True)
-        library.write_bytes(b"native-library")
+        library.write_bytes(library_bytes("linux.arm64"))
 
     def project(self, name):
         project = self.root / name

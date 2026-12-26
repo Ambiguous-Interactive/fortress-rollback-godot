@@ -39,9 +39,11 @@ tool pins, plus a verified return path. Match each platform and browser
 receipt's addon SHA-256 to the candidate archive for that target and pin.
 Every archive is validated before packaging or installation: the runtime
 snapshot must match exactly, the manifest must reference the expected libraries
-for the target, the pinned Fortress MIT notice and canonical `NOTICE.txt`
+for the target, each library binary must match its declared format and
+architecture, the pinned Fortress MIT notice and canonical `NOTICE.txt`
 attribution must be current, and development files, symlinks, duplicate or
-unsafe entries fail closed. Identical inputs produce identical archive bytes.
+unsafe entries, wrong-target binaries and symlinked extraction paths fail
+closed. Identical inputs produce identical archive bytes.
 
 Before upgrading, retain the known-good addon archive, project and export
 settings, and the current deployed build. Install the two native package

@@ -48,6 +48,16 @@ IOS_FILES = (
 )
 HOST_TAGS = frozenset({"linux.arm64", "linux.x86_64", "macos.arm64", "macos.x86_64", "windows.arm64", "windows.x86_64"})
 WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)), *(f"LPT{index}" for index in range(1, 10))})
+ELF_MACHINES = {"arm64": 183, "x86_64": 62}
+PE_MACHINES = {"arm64": 0xAA64, "x86_64": 0x8664}
+MACHO_CPU_TYPES = {0x0100000C: "arm64", 0x01000007: "x86_64"}
+MACHO_THIN_MAGIC = b"\xcf\xfa\xed\xfe"
+MACHO_FAT_FORMATS = {
+    b"\xca\xfe\xba\xbe": ("big", 20, False),
+    b"\xbe\xba\xfe\xca": ("little", 20, False),
+    b"\xca\xfe\xba\xbf": ("big", 32, True),
+    b"\xbf\xba\xfe\xca": ("little", 32, True),
+}
 MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
 MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)[ \t\x0b\x0c]*=[ \t\x0b\x0c]*"([^"\\]*)"[ \t\x0b\x0c]*(?:;.*)?$')
 
@@ -112,6 +122,94 @@ def _validate_extra(extra: bytes, name: str) -> None:
         if header_id in (0x0001, 0x7075):
             raise ValueError(f"native archive entry has forbidden extra field: {name}")
         offset += 4 + size
+
+
+def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
+    if (
+        len(data) < 64
+        or data[:4] != b"\x7fELF"
+        or data[4] != 2
+        or data[5] != 1
+        or data[6] != 1
+        or int.from_bytes(data[16:18], "little") != 3
+    ):
+        raise ValueError(f"native archive library format differs: {tag}")
+    if int.from_bytes(data[18:20], "little") != ELF_MACHINES[architecture]:
+        raise ValueError(f"native archive library architecture differs: {tag}")
+
+
+def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise ValueError(f"native archive library format differs: {tag}")
+    offset = int.from_bytes(data[0x3C:0x40], "little")
+    if offset < 0x40 or offset + 26 > len(data) or data[offset:offset + 4] != b"PE\0\0":
+        raise ValueError(f"native archive library format differs: {tag}")
+    if int.from_bytes(data[offset + 24:offset + 26], "little") != 0x20B:
+        raise ValueError(f"native archive library format differs: {tag}")
+    if int.from_bytes(data[offset + 4:offset + 6], "little") != PE_MACHINES[architecture]:
+        raise ValueError(f"native archive library architecture differs: {tag}")
+
+
+def _macho_thin_architecture(header: bytes, tag: str) -> str:
+    if len(header) < 32 or header[:4] != MACHO_THIN_MAGIC or int.from_bytes(header[12:16], "little") != 6:
+        raise ValueError(f"native archive library format differs: {tag}")
+    architecture = MACHO_CPU_TYPES.get(int.from_bytes(header[4:8], "little"))
+    if architecture is None:
+        raise ValueError(f"native archive library format differs: {tag}")
+    return architecture
+
+
+def _macho_architectures(data: bytes, tag: str) -> set[str]:
+    if data[:4] == MACHO_THIN_MAGIC:
+        return {_macho_thin_architecture(data[:32], tag)}
+    fat = MACHO_FAT_FORMATS.get(data[:4])
+    if fat is None or len(data) < 8:
+        raise ValueError(f"native archive library format differs: {tag}")
+    order, entry_size, wide = fat
+    count = int.from_bytes(data[4:8], order)
+    if count == 0 or count > 8 or 8 + count * entry_size > len(data):
+        raise ValueError(f"native archive library format differs: {tag}")
+    architectures: set[str] = set()
+    for index in range(count):
+        start = 8 + index * entry_size
+        architecture = MACHO_CPU_TYPES.get(int.from_bytes(data[start:start + 4], order))
+        if architecture is None or architecture in architectures:
+            raise ValueError(f"native archive library format differs: {tag}")
+        if wide:
+            offset = int.from_bytes(data[start + 8:start + 16], order)
+            size = int.from_bytes(data[start + 16:start + 24], order)
+        else:
+            offset = int.from_bytes(data[start + 8:start + 12], order)
+            size = int.from_bytes(data[start + 12:start + 16], order)
+        if size < 32 or offset + size > len(data):
+            raise ValueError(f"native archive library format differs: {tag}")
+        if _macho_thin_architecture(data[offset:offset + 32], tag) != architecture:
+            raise ValueError(f"native archive library architecture differs: {tag}")
+        architectures.add(architecture)
+    return architectures
+
+
+def _validate_macho_library(data: bytes, tag: str, expected: set[str], *, exact: bool) -> None:
+    architectures = _macho_architectures(data, tag)
+    matched = architectures == expected if exact else expected.issubset(architectures)
+    if not matched:
+        raise ValueError(f"native archive library architecture differs: {tag}")
+
+
+def _validate_library_content(tag: str, data: bytes) -> None:
+    if tag in ("linux.arm64", "linux.x86_64", "android.arm64", "android.x86_64"):
+        _validate_elf_library(data, tag, tag.rsplit(".", 1)[1])
+    elif tag in ("windows.arm64", "windows.x86_64"):
+        _validate_pe_library(data, tag, tag.rsplit(".", 1)[1])
+    elif tag == "macos":
+        _validate_macho_library(data, tag, {"arm64", "x86_64"}, exact=True)
+    elif tag in ("macos.arm64", "macos.x86_64"):
+        _validate_macho_library(data, tag, {tag.rsplit(".", 1)[1]}, exact=False)
+    elif tag == "web.wasm32":
+        if len(data) < 8 or data[:4] != b"\x00asm" or int.from_bytes(data[4:8], "little") != 1:
+            raise ValueError(f"native archive library format differs: {tag}")
+    else:
+        raise ValueError(f"unsupported native library tag: {tag}")
 
 
 def _local_header(stream, info: zipfile.ZipInfo) -> int:
@@ -267,6 +365,8 @@ def _project_relative(project: Path, path: Path) -> Path:
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
+    if project.is_symlink() or not project.is_dir():
+        raise ValueError(f"native archive project must be an existing non-symlink directory: {project}")
     relative_removals = [_project_relative(project, Path(item)) for item in remove]
     for name in files:
         _check_symlink_components(project, Path(name))
@@ -384,6 +484,7 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
         raise ValueError("native manifest has no libraries")
     referenced_files: set[str] = set()
     referenced_directories: set[str] = set()
+    library_contents: list[tuple[str, bytes]] = []
     for tag, resource in sorted(libraries.items()):
         expected = LIBRARIES.get(tag)
         if expected is None:
@@ -403,6 +504,8 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
                     raise ValueError(f"native archive missing library: {expected_file}")
                 if not native[expected_file]:
                     raise ValueError(f"native archive has empty library: {expected_file}")
+                if expected_file.endswith(".dylib"):
+                    library_contents.append((tag, native[expected_file]))
             for name in native:
                 if name.startswith(relative + "/") and name not in expected_files:
                     raise ValueError(f"unsupported native addon file: {name}")
@@ -412,11 +515,17 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
                 raise ValueError(f"native archive missing library: {relative}")
             if not native[relative]:
                 raise ValueError(f"native archive has empty library: {relative}")
+            library_contents.append((tag, native[relative]))
             referenced_files.add(relative)
     if target is not None:
         if architecture is None:
             raise ValueError("native archive target validation requires an architecture")
         _validate_target_libraries(target, set(libraries), architecture)
+    for tag, data in library_contents:
+        if tag == "ios":
+            _validate_macho_library(data, tag, {"arm64"}, exact=True)
+        else:
+            _validate_library_content(tag, data)
     for relative in sorted(native):
         if relative in NATIVE_FILES or relative in referenced_files:
             continue
