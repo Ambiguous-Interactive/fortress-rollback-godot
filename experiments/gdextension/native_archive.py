@@ -1170,9 +1170,17 @@ def _is_link(path: Path) -> bool:
 
 
 def _check_project_links(project: Path) -> None:
-    absolute = Path(os.path.abspath(project))
-    current = Path(absolute.anchor)
-    for part in absolute.parts[1:]:
+    path = Path(project)
+    if not path.is_absolute():
+        path = Path(os.getcwd()) / path
+    anchor = Path(path.anchor)
+    current = anchor
+    for part in path.parts[1:]:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = current.parent if current != anchor else current
+            continue
         current = current / part
         if _is_link(current):
             raise ValueError(f"native archive project must be an existing non-symlink directory (symlink or junction in path): {project}")
