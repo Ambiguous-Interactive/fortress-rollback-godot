@@ -91,7 +91,16 @@ def snapshot(root: Path) -> dict[str, bytes]:
                 raise ValueError(f'unsupported addon file: {relative}')
             if not path.with_suffix('').is_file():
                 raise ValueError('unsupported addon file: orphan script UID')
-        files[relative] = path.read_bytes()
+        data = path.read_bytes()
+        if data.startswith(b'\xef\xbb\xbf'):
+            raise ValueError(f'runtime file has a BOM: {relative}')
+        if b'\r' in data:
+            raise ValueError(f'runtime file must use LF line endings: {relative}')
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise ValueError(f'runtime file is not UTF-8: {relative}') from error
+        files[relative] = data
     if not NOTICES <= files.keys():
         raise ValueError('missing runtime attribution')
     missing_scripts = RUNTIME_SCRIPTS - files.keys()

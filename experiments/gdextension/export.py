@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 import mobile
-from native_archive import extract_files, validate_archive
+from native_archive import _check_symlink_components, extract_files, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -56,8 +56,10 @@ def _write_archive(archive_path, files) -> None:
 
 
 def install_package(project, archive_path, target):
+    project = Path(project)
+    if project.is_symlink() or not project.is_dir():
+        raise ValueError("native package project must be a non-symlink directory")
     addon = project / "addons/fortress_native"
-    shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
     manifest = addon / "fortress.template"
     native = CACHE / "target/gdextension"
     libraries = {f"{HOST}.{ARCH}": native / "release" / LIB}
@@ -72,6 +74,13 @@ def install_package(project, archive_path, target):
         libraries["web.wasm32"] = native / f"wasm32-unknown-emscripten/release/{STEM}.wasm"
     if target in ("ios", "android"):
         libraries.update(mobile.libraries(target, native, project.parent, STEM))
+    destinations = [addon / "Fortress-LICENSE-MIT.txt", manifest, addon / "fortress.gdextension"]
+    for tag, source in libraries.items():
+        folder = addon / tag if target == "android" and tag.startswith("android.") else addon
+        destinations.append(folder / source.name)
+    for destination in destinations:
+        _check_symlink_components(project, destination.relative_to(project))
+    shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
     entries = []
     for tag, source in libraries.items():
         folder = addon / tag if target == "android" and tag.startswith("android.") else addon
@@ -82,7 +91,7 @@ def install_package(project, archive_path, target):
             shutil.copy(source, folder)
         resource = (folder / source.name).relative_to(project).as_posix()
         entries.append(f'{tag} = "res://{resource}"')
-    (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n")
+    (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n", newline="\n")
     manifest.unlink()
     files = dict(runtime_snapshot(ROOT))
     for file in sorted(addon.rglob("*")):

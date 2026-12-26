@@ -592,7 +592,8 @@ apply before replacing them.
 
 ## Delivery and retirement
 
-The experiment qualified fresh addon archives on both Godot pins across Linux, Windows, Apple Silicon macOS, Web, Android emulator and iOS Simulator.
+The [current candidate target qualification](native-launch-contract.md#current-target-qualification) records fresh archives, receipts and digests on both Godot pins across Linux, Windows, Apple Silicon macOS, Web, Android emulator and iOS Simulator.
+Requalify every target on both pins before advancing the pinned native source. Keep per-target archive digests and receipts together; do not infer an unexecuted architecture, browser or physical-device result from a simulator or hosted run.
 Keep the Godot 4.3 floor and test both pins. Require installation from a prebuilt archive and an exported game for each claimed target.
 The native archive installs the GDScript runtime and the platform extension together. Qualification installs both from that archive in clean projects.
 Prebuilt archives are validated before packaging or installation; see the [installation contract](../experiments/gdextension/README.md#install-and-use).
