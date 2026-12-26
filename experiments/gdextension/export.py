@@ -95,8 +95,7 @@ def install_package(project, archive_path, target):
     except Exception:
         archive_path.unlink(missing_ok=True)
         raise
-    shutil.rmtree(addon)
-    extract_files(project, validated)
+    extract_files(project, validated, remove=(addon,))
 
 
 def main():

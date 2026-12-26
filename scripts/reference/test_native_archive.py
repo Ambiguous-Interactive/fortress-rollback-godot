@@ -23,18 +23,41 @@ def native_members(root=ROOT, target="web"):
     runtime = runtime_snapshot(root)
     license_bytes = (root / "docs/reference/licenses/fortress-LICENSE-MIT").read_bytes()
     notice = (root / "experiments/gdextension/project/addons/fortress_native/NOTICE.txt").read_bytes()
-    library = "fortress_gdextension_experiment.wasm" if target == "web" else "libfortress_gdextension_experiment.so"
-    tag = "web.wasm32" if target == "web" else "linux.arm64"
+    members = dict(runtime)
+    libraries = {}
+
+    def add_library(tag, relative, data=b"library-bytes"):
+        libraries[tag] = f"res://addons/fortress_native/{relative}"
+        members[f"addons/fortress_native/{relative}"] = data
+
+    if target == "linux":
+        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+    elif target == "web":
+        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+        add_library("web.wasm32", "fortress_gdextension_experiment.wasm")
+    elif target == "macos":
+        add_library("macos", "libfortress_gdextension_experiment.dylib")
+    elif target == "windows":
+        add_library("windows.x86_64", "fortress_gdextension_experiment.dll")
+    elif target == "android":
+        add_library("linux.arm64", "libfortress_gdextension_experiment.so")
+        add_library("android.arm64", "android.arm64/libfortress_gdextension_experiment.so")
+        add_library("android.x86_64", "android.x86_64/libfortress_gdextension_experiment.so")
+    elif target == "ios":
+        add_library("macos.arm64", "libfortress_gdextension_experiment.dylib")
+        libraries["ios"] = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"
+        for relative in ("Info.plist", "ios-arm64/libfortress_gdextension_experiment.dylib", "ios-arm64-simulator/libfortress_gdextension_experiment.dylib"):
+            members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = b"ios-bytes"
+    else:
+        raise ValueError(target)
     manifest = (
         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n\n'
-        f'[libraries]\n{tag} = "res://addons/fortress_native/{library}"\n'
+        '[libraries]\n' + "".join(f'{tag} = "{resource}"\n' for tag, resource in sorted(libraries.items()))
     )
-    members = dict(runtime)
     members.update({
         "addons/fortress_native/fortress.gdextension": manifest.encode("utf-8"),
         "addons/fortress_native/NOTICE.txt": notice,
         "addons/fortress_native/Fortress-LICENSE-MIT.txt": license_bytes,
-        f"addons/fortress_native/{library}": b"library-bytes",
     })
     return members
 
@@ -56,8 +79,8 @@ class NativeArchiveTests(unittest.TestCase):
         write_archive(self.archive, members)
         return validate_archive(self.archive, root=ROOT, target=target)
 
-    def test_valid_web_and_linux_archives_pass(self):
-        for target in ("web", "linux"):
+    def test_valid_target_archives_pass(self):
+        for target in ("linux", "web", "macos", "windows", "android", "ios"):
             with self.subTest(target=target):
                 files = self.validate(native_members(ROOT, target), target)
                 self.assertIn("addons/fortress_native/fortress.gdextension", files)
@@ -71,7 +94,7 @@ class NativeArchiveTests(unittest.TestCase):
         self.assertIn("addons/fortress_native/NOTICE.txt", files)
 
     def test_target_mismatch_fails(self):
-        with self.assertRaisesRegex(ValueError, "has no web library"):
+        with self.assertRaisesRegex(ValueError, "web library set differs"):
             self.validate(native_members(ROOT, "linux"), "web")
 
     def test_runtime_drift_fails(self):
@@ -161,11 +184,16 @@ class NativeArchiveTests(unittest.TestCase):
             ("no-libraries", "has no libraries"),
             ("extra-tag", "library tag differs"),
             ("wrong-library", "library path differs"),
+            ("missing-host", "web library set differs"),
+            ("unrelated-tag", "web library set differs"),
+            ("unquoted-entry", "invalid native manifest line"),
+            ("comment-line", "invalid native manifest line"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
                 manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
                 library = "addons/fortress_native/fortress_gdextension_experiment.wasm"
+                host = "addons/fortress_native/libfortress_gdextension_experiment.so"
                 if defect == "missing-library":
                     del members[library]
                 elif defect == "empty-library":
@@ -190,6 +218,20 @@ class NativeArchiveTests(unittest.TestCase):
                     members["addons/fortress_native/fortress_gdextension_experiment.so"] = members.pop(library)
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         "fortress_gdextension_experiment.wasm", "fortress_gdextension_experiment.so").encode("utf-8")
+                elif defect == "missing-host":
+                    del members[host]
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        'linux.arm64 = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n', "").encode("utf-8")
+                elif defect == "unrelated-tag":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        "[libraries]\n", '[libraries]\nios = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"\n').encode("utf-8")
+                    for relative in ("Info.plist", "ios-arm64/libfortress_gdextension_experiment.dylib", "ios-arm64-simulator/libfortress_gdextension_experiment.dylib"):
+                        members[f"addons/fortress_native/fortress_gdextension_experiment.xcframework/{relative}"] = b"ios-bytes"
+                elif defect == "unquoted-entry":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        'entry_symbol = "gdext_rust_init"', "entry_symbol = gdext_rust_init").encode("utf-8")
+                elif defect == "comment-line":
+                    members["addons/fortress_native/fortress.gdextension"] = ("; comment\n" + manifest).encode("utf-8")
                 else:
                     members["addons/fortress_native/fortress.gdextension"] = (
                         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n'
@@ -208,9 +250,13 @@ class NativeArchiveTests(unittest.TestCase):
             ("dot-manifest", "unsafe native archive entry"),
             ("dot-runtime", "unsafe native archive entry"),
             ("empty-segment", "unsafe native archive entry"),
+            ("windows-reserved", "unsafe native archive entry"),
+            ("windows-trailing-dot", "unsafe native archive entry"),
+            ("windows-colon", "unsafe native archive entry"),
             ("unsupported-root", "unsupported native archive entry"),
             ("symlink", "symlink"),
             ("nonregular", "nonregular entry"),
+            ("nonregular-directory", "nonregular entry"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
@@ -245,6 +291,15 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "empty-segment":
                     members["addons/fortress_native//NOTICE.txt"] = b"evil"
                     write_archive(self.archive, members)
+                elif defect == "windows-reserved":
+                    members["addons/fortress_native/CON"] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "windows-trailing-dot":
+                    members["addons/fortress_native/foo."] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "windows-colon":
+                    members["addons/fortress_native/foo:bar"] = b"evil"
+                    write_archive(self.archive, members)
                 elif defect == "unsupported-root":
                     members["scripts/evil.py"] = b"evil"
                     write_archive(self.archive, members)
@@ -255,15 +310,54 @@ class NativeArchiveTests(unittest.TestCase):
                         info = zipfile.ZipInfo("addons/fortress_native/link")
                         info.external_attr = (stat.S_IFLNK | 0o777) << 16
                         archive.writestr(info, b"target")
-                else:
+                elif defect == "nonregular":
                     with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
                         for name, data in members.items():
                             archive.writestr(name, data)
                         info = zipfile.ZipInfo("addons/fortress_native/pipe")
                         info.external_attr = (stat.S_IFIFO | 0o644) << 16
                         archive.writestr(info, b"")
+                else:
+                    with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+                        for name, data in members.items():
+                            archive.writestr(name, data)
+                        info = zipfile.ZipInfo("addons/fortress_rollback/core/")
+                        info.external_attr = (stat.S_IFIFO | 0o755) << 16
+                        archive.writestr(info, b"")
                 with self.assertRaisesRegex(ValueError, message):
                     validate_archive(self.archive, root=ROOT, target="web")
+
+    def test_ios_xcframework_layout_is_exact(self):
+        for defect, message in (
+            ("empty", "empty library"),
+            ("missing", "missing library"),
+            ("extra", "unsupported native addon file"),
+            ("nested", "unsupported native addon file"),
+        ):
+            with self.subTest(defect=defect):
+                members = native_members(ROOT, "ios")
+                root = "addons/fortress_native/fortress_gdextension_experiment.xcframework"
+                if defect == "empty":
+                    members[f"{root}/ios-arm64/libfortress_gdextension_experiment.dylib"] = b""
+                elif defect == "missing":
+                    del members[f"{root}/ios-arm64-simulator/libfortress_gdextension_experiment.dylib"]
+                elif defect == "extra":
+                    members[f"{root}/src/tests/fixture.a"] = b"fixture"
+                else:
+                    members[f"{root}/foo.a/bar.a"] = b"fixture"
+                with self.assertRaisesRegex(ValueError, message):
+                    self.validate(members, "ios")
+
+    def test_corrupt_compressed_member_fails_as_value_error(self):
+        write_archive(self.archive, native_members(ROOT))
+        data = bytearray(self.archive.read_bytes())
+        offset = data.index(b"PK\x03\x04")
+        name_length = int.from_bytes(data[offset + 26:offset + 28], "little")
+        extra_length = int.from_bytes(data[offset + 28:offset + 30], "little")
+        data[offset + 30 + name_length + extra_length] ^= 0xFF
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
+            validate_archive(self.archive, root=ROOT, target="web")
 
     def test_archive_size_limits_fail(self):
         members = native_members(ROOT)
@@ -275,6 +369,15 @@ class NativeArchiveTests(unittest.TestCase):
                 self.validate(members)
         with mock.patch.object(native_archive, "MAX_UNCOMPRESSED_BYTES", 100):
             with self.assertRaisesRegex(ValueError, "exceeds the uncompressed size limit"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_ARCHIVE_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "archive size limit"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_NAME_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "name exceeds the size limit"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_PATH_SEGMENTS", 2):
+            with self.assertRaisesRegex(ValueError, "too deep"):
                 self.validate(members)
 
 

@@ -1,10 +1,15 @@
 """Validate prebuilt native addon archives before packaging or installation."""
 from pathlib import Path
 import json
+import os
+import re
+import shutil
 import stat
 import sys
+import tempfile
 import tomllib
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
@@ -20,6 +25,9 @@ COMPATIBILITY_MINIMUM = "4.3"
 MAX_ENTRIES = 512
 MAX_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_NAME_BYTES = 512
+MAX_PATH_SEGMENTS = 16
 LIBRARIES = {
     "linux.arm64": "libfortress_gdextension_experiment.so",
     "linux.x86_64": "libfortress_gdextension_experiment.so",
@@ -33,6 +41,15 @@ LIBRARIES = {
     "android.x86_64": "android.x86_64/libfortress_gdextension_experiment.so",
     "ios": "fortress_gdextension_experiment.xcframework",
 }
+IOS_FILES = (
+    "Info.plist",
+    "ios-arm64/libfortress_gdextension_experiment.dylib",
+    "ios-arm64-simulator/libfortress_gdextension_experiment.dylib",
+)
+HOST_TAGS = frozenset({"linux.arm64", "linux.x86_64", "macos.arm64", "macos.x86_64", "windows.arm64", "windows.x86_64"})
+WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)), *(f"LPT{index}" for index in range(1, 10))})
+MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
+MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+) = "([^"\\]*)"$')
 
 
 def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
@@ -43,22 +60,22 @@ def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
     sections: dict[str, dict[str, str]] = {}
     current: str | None = None
     for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith((";", "#")):
+        if not line:
             continue
-        if stripped.startswith("[") and stripped.endswith("]"):
-            current = stripped[1:-1].strip()
-            if not current or current in sections:
+        section = MANIFEST_SECTION.fullmatch(line)
+        if section:
+            name = section.group(1)
+            if name not in ("configuration", "libraries") or name in sections:
                 raise ValueError(f"invalid native manifest section at line {number}")
-            sections[current] = {}
+            sections[name] = {}
+            current = name
             continue
-        if current is None or "=" not in stripped:
+        entry = MANIFEST_ENTRY.fullmatch(line)
+        if current is None or entry is None:
             raise ValueError(f"invalid native manifest line {number}")
-        key, value = (part.strip() for part in stripped.split("=", 1))
-        if not key or key in sections[current]:
+        key, value = entry.groups()
+        if key in sections[current]:
             raise ValueError(f"invalid native manifest key at line {number}")
-        if len(value) >= 2 and value[0] == value[-1] == '"':
-            value = value[1:-1]
         sections[current][key] = value
     return sections
 
@@ -67,28 +84,40 @@ def _canonical_name(name: str, *, directory: bool = False) -> str:
     raw = name[:-1] if directory and name.endswith("/") else name
     if not raw or raw.startswith("/") or "\\" in raw:
         raise ValueError(f"unsafe native archive entry: {name}")
+    if len(raw.encode("utf-8")) > MAX_NAME_BYTES:
+        raise ValueError(f"native archive entry name exceeds the size limit: {name}")
     segments = raw.split("/")
-    if any(segment in ("", ".", "..") for segment in segments):
-        raise ValueError(f"unsafe native archive entry: {name}")
+    if len(segments) > MAX_PATH_SEGMENTS:
+        raise ValueError(f"native archive entry is too deep: {name}")
+    for segment in segments:
+        if segment in ("", ".", "..") or any(character in '<>:"|?*' or ord(character) < 32 or ord(character) == 127 for character in segment):
+            raise ValueError(f"unsafe native archive entry: {name}")
+        if segment.endswith((".", " ")) or segment.split(".")[0].upper() in WINDOWS_RESERVED:
+            raise ValueError(f"unsafe native archive entry: {name}")
     return "/".join(segments)
 
 
 def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
     chunks = []
     total = 0
-    with archive.open(info) as stream:
-        while True:
-            chunk = stream.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > limit:
-                raise ValueError(f"native archive member exceeds the size limit: {info.filename}")
-            chunks.append(chunk)
+    try:
+        with archive.open(info) as stream:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError(f"native archive member exceeds the size limit: {info.filename}")
+                chunks.append(chunk)
+    except (RuntimeError, NotImplementedError, EOFError, zlib.error, OSError) as error:
+        raise ValueError(f"native archive member is not readable: {info.filename}") from error
     return b"".join(chunks)
 
 
 def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
+    if archive_path.stat().st_size > MAX_ARCHIVE_BYTES:
+        raise ValueError("native archive exceeds the archive size limit")
     try:
         with zipfile.ZipFile(archive_path) as archive:
             infos = archive.infolist()
@@ -106,6 +135,12 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
                 if stat.S_ISLNK(mode):
                     raise ValueError(f"native archive contains a symlink: {name}")
                 is_directory = info.is_dir() or name.endswith("/") or stat.S_ISDIR(mode)
+                file_type = stat.S_IFMT(mode)
+                if is_directory:
+                    if file_type not in (0, stat.S_IFDIR):
+                        raise ValueError(f"native archive contains a nonregular entry: {name}")
+                elif file_type not in (0, stat.S_IFREG):
+                    raise ValueError(f"native archive contains a nonregular entry: {name}")
                 canonical = _canonical_name(name, directory=is_directory)
                 if canonical in seen:
                     raise ValueError("native archive contains duplicate entries")
@@ -113,9 +148,6 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
                 if is_directory:
                     directories.add(canonical)
                     continue
-                file_type = stat.S_IFMT(mode)
-                if file_type not in (0, stat.S_IFREG):
-                    raise ValueError(f"native archive contains a nonregular entry: {name}")
                 if info.file_size > MAX_MEMBER_BYTES:
                     raise ValueError(f"native archive member exceeds the size limit: {name}")
                 data = _read_member(archive, info, MAX_MEMBER_BYTES)
@@ -128,13 +160,61 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
         raise ValueError(f"native archive is not a valid ZIP file: {archive_path}") from error
 
 
-def extract_files(project: Path, files: dict[str, bytes]) -> None:
-    """Write validated archive bytes into a project without reopening the archive."""
+def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
+    """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
-    for name, data in files.items():
-        destination = project / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
+    with tempfile.TemporaryDirectory(prefix=".fortress-extract-", dir=project) as temporary:
+        stage = Path(temporary)
+        for name, data in files.items():
+            destination = stage / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        for path in remove:
+            path = Path(path)
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+        for name in files:
+            destination = project / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(stage / name, destination)
+
+
+def _validate_target_libraries(target: str, tags: set[str]) -> None:
+    if target == "linux":
+        if len(tags) != 1 or not next(iter(tags)).startswith("linux."):
+            raise ValueError("native archive linux library set differs")
+    elif target == "web":
+        host = tags & HOST_TAGS
+        if "web.wasm32" not in tags or len(host) != 1 or len(tags) != 2:
+            raise ValueError("native archive web library set differs")
+    elif target == "macos":
+        if tags != {"macos"}:
+            raise ValueError("native archive macos library set differs")
+    elif target == "windows":
+        host = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
+        if "windows.x86_64" not in tags or len(host) > 1 or len(tags) != 1 + len(host):
+            raise ValueError("native archive windows library set differs")
+    elif target == "android":
+        host = tags & HOST_TAGS
+        if not {"android.arm64", "android.x86_64"}.issubset(tags) or len(host) != 1 or len(tags) != 3:
+            raise ValueError("native archive android library set differs")
+    elif target == "ios":
+        host = tags & {"macos.arm64", "macos.x86_64"}
+        if "ios" not in tags or len(host) != 1 or len(tags) != 2:
+            raise ValueError("native archive ios library set differs")
+    else:
+        raise ValueError(f"unsupported native target: {target}")
+
+
+def _check_prefix_conflicts(files: dict[str, bytes], directories: set[str]) -> None:
+    for name in (*files, *directories):
+        prefix = ""
+        for segment in name.split("/")[:-1]:
+            prefix = f"{prefix}/{segment}" if prefix else segment
+            if prefix in files:
+                raise ValueError(f"native archive path conflict: {prefix}")
 
 
 def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | None = None) -> dict[str, bytes]:
@@ -188,16 +268,15 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
         if tag == "ios":
             if relative in native:
                 raise ValueError(f"native archive library is not a directory: {relative}")
-            matches = [name for name in native if name.startswith(relative + "/")]
-            if not matches:
-                raise ValueError(f"native archive missing library: {relative}")
-            if not any(name.endswith((".dylib", ".a")) for name in matches):
-                raise ValueError(f"native archive missing library: {relative}")
-            for name in matches:
-                suffix = name[len(relative) + 1:]
-                if suffix == "Info.plist" or suffix.endswith((".dylib", ".a")):
-                    continue
-                raise ValueError(f"unsupported native addon file: {name}")
+            expected_files = [f"{relative}/{item}" for item in IOS_FILES]
+            for expected_file in expected_files:
+                if expected_file not in native:
+                    raise ValueError(f"native archive missing library: {expected_file}")
+                if not native[expected_file]:
+                    raise ValueError(f"native archive has empty library: {expected_file}")
+            for name in native:
+                if name.startswith(relative + "/") and name not in expected_files:
+                    raise ValueError(f"unsupported native addon file: {name}")
             referenced_directories.add(relative)
         else:
             if relative not in native:
@@ -205,21 +284,18 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
             if not native[relative]:
                 raise ValueError(f"native archive has empty library: {relative}")
             referenced_files.add(relative)
-    if target is not None and not any(tag == target or tag.startswith(target + ".") for tag in libraries):
-        raise ValueError(f"native archive has no {target} library")
+    if target is not None:
+        _validate_target_libraries(target, set(libraries))
     for relative in sorted(native):
         if relative in NATIVE_FILES or relative in referenced_files:
             continue
         if any(relative.startswith(library + "/") for library in referenced_directories):
             continue
         raise ValueError(f"unsupported native addon file: {relative}")
-    allowed_directories: set[str] = set()
-    for name in files:
-        parts = name.split("/")
-        for index in range(1, len(parts)):
-            allowed_directories.add("/".join(parts[:index]))
+    _check_prefix_conflicts(files, directories)
     for directory in sorted(directories):
-        if directory not in allowed_directories:
+        prefix = directory + "/"
+        if not any(name.startswith(prefix) for name in files):
             raise ValueError(f"unsupported native archive directory: {directory}")
 
     pins = json.loads((root / "docs/reference/pins.json").read_text(encoding="utf-8"))
