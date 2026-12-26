@@ -365,7 +365,9 @@ class NativeArchiveTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.archive = self.root / "addon.zip"
 
-    def validate(self, members, target="web", architecture=ARCH, host=HOST):
+    def validate(self, members, target="web", architecture=ARCH, host=None):
+        if host is None:
+            host = "windows" if target == "windows" else HOST
         write_archive(self.archive, members)
         return validate_archive(self.archive, root=ROOT, target=target, architecture=architecture, host=host)
 
@@ -492,6 +494,25 @@ class NativeArchiveTests(unittest.TestCase):
         members = native_members(ROOT, "android", "x86_64", host="macos")
         with self.assertRaisesRegex(ValueError, "android library set differs"):
             self.validate(members, "android", "x86_64", host="linux")
+        windows = native_members(ROOT, "windows", "x86_64")
+        with self.assertRaisesRegex(ValueError, "windows library set differs"):
+            self.validate(windows, "windows", "x86_64", host="linux")
+        manifest = windows["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+        cross = dict(windows)
+        cross["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+            "[libraries]\n",
+            '[libraries]\nlinux.x86_64 = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
+        ).encode("utf-8")
+        cross["addons/fortress_native/libfortress_gdextension_experiment.so"] = elf_library("x86_64")
+        self.validate(cross, "windows", "x86_64", host="linux")
+        wrong_host = dict(windows)
+        wrong_host["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+            "[libraries]\n",
+            '[libraries]\nmacos.x86_64 = "res://addons/fortress_native/libfortress_gdextension_experiment.dylib"\n',
+        ).encode("utf-8")
+        wrong_host["addons/fortress_native/libfortress_gdextension_experiment.dylib"] = macho_thin("x86_64")
+        with self.assertRaisesRegex(ValueError, "windows library set differs"):
+            self.validate(wrong_host, "windows", "x86_64", host="linux")
 
     def test_xcframework_plist_metadata_is_validated(self):
         plist_path = "addons/fortress_native/fortress_gdextension_experiment.xcframework/Info.plist"
@@ -743,7 +764,7 @@ class NativeArchiveTests(unittest.TestCase):
                     f'[libraries]\n{host_tag} = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
                 ).encode("utf-8")
                 cross["addons/fortress_native/libfortress_gdextension_experiment.so"] = library_bytes(host_tag)
-                self.validate(cross, "windows", architecture)
+                self.validate(cross, "windows", architecture, host="linux")
 
     def test_linux_architecture_mismatch_fails(self):
         members = native_members(ROOT, "linux", "arm64")

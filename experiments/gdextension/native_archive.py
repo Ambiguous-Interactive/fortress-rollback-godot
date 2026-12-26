@@ -1230,11 +1230,18 @@ def _validate_target_libraries(target: str, tags: set[str], architecture: str | 
         host_tags = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
         if len(windows) != 1 or len(host_tags) > 1 or len(tags) != 1 + len(host_tags):
             raise ValueError("native archive windows library set differs")
-        if architecture is not None:
-            if host_tags:
-                if not next(iter(host_tags)).endswith("." + architecture) or next(iter(windows)) != "windows.x86_64":
-                    raise ValueError("native archive windows library set differs")
-            elif next(iter(windows)) != f"windows.{architecture}":
+        if host_tags:
+            host_tag = next(iter(host_tags))
+            if architecture is not None and (
+                not host_tag.endswith("." + architecture) or next(iter(windows)) != "windows.x86_64"
+            ):
+                raise ValueError("native archive windows library set differs")
+            if host_os is not None and host_tag != f"{host_os}.{architecture}":
+                raise ValueError("native archive windows library set differs")
+        else:
+            if architecture is not None and next(iter(windows)) != f"windows.{architecture}":
+                raise ValueError("native archive windows library set differs")
+            if host_os is not None and host_os != "windows":
                 raise ValueError("native archive windows library set differs")
     elif target == "android":
         host_tags = tags & HOST_TAGS
