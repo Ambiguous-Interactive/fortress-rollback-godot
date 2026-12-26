@@ -25,6 +25,13 @@
 | 3 | Recorded the live-counter measurement method and limits as a reusable runtime fact. | `.llm/knowledge/gdscript-runtime.md` | `make lint-llm`, `make test-llm` |
 | 4 | Fixed the stale reusable snapshot copy statement. | `docs/integration.md` | `make lint-source`, `make check-journeys` |
 
+## Adversarial review round 1 and fix round
+
+- The confirmed-prefix mutation anchor moved with the direct `FrameInputs` builder; `p2p_mutation_controls.py` now mutates `inputs._bytes`/`inputs._statuses`, and `p2p_launch.py --offline --case mesh_2_delays_2_0_raise` passed the exact `submitted confirmed prefix frame 0 slot 0` control.
+- Long-run checks now require exact 8,347 steps, 155 prediction stalls, 1,024 rollbacks and seven-frame maximum rollback depth, in addition to frame count and checksums.
+- `AllocationMeter` has an in-band library/client 256-object control and `SAVE`/`LOAD` measure the whole callback while nested writer/reader calls are classified as library work.
+- Retained memory excludes the benchmark's own `AllocationMeter`, lowering the published retained counts by one object and the meter's bytes.
+
 ## Prune Ledger
 
 - Retired: the stale `docs/integration.md` claim that `read_into` loops in GDScript; replaced with the native buffer-copy behavior.

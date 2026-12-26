@@ -1018,18 +1018,23 @@ The script samples `OS.get_static_memory_usage()` and
 boundaries. These are live counters, not cumulative allocation counters:
 allocations freed inside one call can be missed. The 8,192-frame schedule holds
 remote delivery for twelve attempts every 256 frames, so each roster records
-155 `PREDICTION_STALL` results and 1,024 rollbacks while wrapping the 128-row
-queue 64 times. It fails closed when a checksum, sample count, control,
-rollback/stall requirement or first-to-last live byte or object count changes.
+155 `PREDICTION_STALL` results and 1,024 rollbacks across 8,347 attempts while
+wrapping the 128-row queue 64 times. It fails closed when a checksum, sample
+count, control, exact step/stall/rollback count, seven-frame maximum rollback
+depth or first-to-last live byte or object count changes.
 
 The memory control retains 1 MiB and requires the live counter to show its
 growth and release. The object control retains 256 `RefCounted` objects and
-requires the object counter to show all 256 allocations and releases.
+requires the object counter to show all 256 allocations and releases. A final
+control drives `AllocationMeter` itself through library and client regions and
+requires 256 objects in each; it measured 256/256 objects and 105,960/138,728
+live bytes on Godot 4.7.2 and 256/256 objects and 106,576/106,576 bytes on
+Godot 4.3.
 
 | Engine | Process baseline live bytes / objects | Process peak before / after | 1 MiB control growth / release | 256-object control growth / release |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 37,697,805 / 1,540 | 49,469,883 / 49,469,883 B | 1,048,608 / 1,048,608 B | 256 / 256 |
-| Godot 4.3 | 29,793,535 / 1,408 | 39,977,216 / 39,977,216 B | 1,048,592 / 1,048,592 B | 256 / 256 |
+| Godot 4.7.2 | 37,714,615 / 1,540 | 49,681,313 / 49,681,313 B | 1,048,608 / 1,048,608 B | 256 / 256 |
+| Godot 4.3 | 29,809,543 / 1,408 | 40,184,168 / 40,184,168 B | 1,048,592 / 1,048,592 B | 256 / 256 |
 
 Absolute live bytes include the process baseline and can vary between process
 launches; the equal first/last checks and positive controls are the assertions.
@@ -1040,18 +1045,20 @@ the session's payload reservation; measured retained storage also includes
 GDScript container and script-object metadata and stays far below the
 configured 16 MiB `storage_budget_bytes`. Callback columns report the largest
 live delta above the pre-step baseline for library objects or bytes and client
-callback objects or bytes. `reuse` callbacks use `read_into()` and one
+callback objects or bytes. `SAVE` and `LOAD` measure the whole callback while
+nested writer/reader calls are classified as library work, so their client
+delta is not an empty placeholder. `reuse` callbacks use `read_into()` and one
 preallocated `SaveResult`; `owned` callbacks use `FrameInputs.read()` and keep
 each player's `InputResult` during the callback.
 
 | Engine | Players | Retained bytes / objects | Required payload bytes | `step` reuse library obj / B | `step` owned client obj / B | `step_local` reuse library obj / B |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 2 | 43,802 / 18 | 84,742 | 5 / 9,032 | 2 / 2,168 | 6 / 10,188 |
-| Godot 4.7.2 | 4 | 64,538 / 20 | 87,060 | 5 / 9,152 | 4 / 4,336 | 6 / 10,308 |
-| Godot 4.7.2 | 8 | 105,938 / 24 | 91,696 | 5 / 9,392 | 8 / 8,672 | 6 / 10,548 |
-| Godot 4.3 | 2 | 47,525 / 18 | 84,742 | 4 / 8,372 | 2 / 2,480 | 5 / 9,656 |
-| Godot 4.3 | 4 | 70,509 / 20 | 87,060 | 4 / 8,508 | 4 / 4,824 | 5 / 9,792 |
-| Godot 4.3 | 8 | 116,477 / 24 | 91,696 | 4 / 8,780 | 8 / 9,512 | 5 / 10,064 |
+| Godot 4.7.2 | 2 | 42,526 / 17 | 84,742 | 5 / 9,032 | 2 / 2,168 | 6 / 10,188 |
+| Godot 4.7.2 | 4 | 63,262 / 19 | 87,060 | 5 / 9,152 | 4 / 4,336 | 6 / 10,308 |
+| Godot 4.7.2 | 8 | 104,662 / 23 | 91,696 | 5 / 9,392 | 8 / 8,672 | 6 / 10,548 |
+| Godot 4.3 | 2 | 46,105 / 17 | 84,742 | 4 / 8,372 | 2 / 2,480 | 5 / 9,656 |
+| Godot 4.3 | 4 | 69,089 / 19 | 87,060 | 4 / 8,508 | 4 / 4,824 | 5 / 9,792 |
+| Godot 4.3 | 8 | 115,057 / 23 | 91,696 | 4 / 8,780 | 8 / 9,512 | 5 / 10,064 |
 
 Reuse callbacks allocated zero script objects on both engines. Godot 4.3
 reported 144–336 live bytes at the callback boundary from temporary packed
@@ -1073,12 +1080,12 @@ below the stable first/last object count.
 
 | Engine | Players | Checksum | Queue wraps | First = last live bytes | Intermediate min-bytes spread | First = last objects |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 2 | `7234891169802284745` | 64 | 37,862,947–37,865,099 | 1,380 B | 1,563 |
-| Godot 4.7.2 | 4 | `7108489827279775362` | 64 | 37,896,675–37,898,643 | 1,380 B | 1,565 |
-| Godot 4.7.2 | 8 | `7812114716214249382` | 64 | 37,959,571–37,961,515 | 1,380 B | 1,569 |
-| Godot 4.3 | 2 | `7234891169802284745` | 64 | 29,958,142–29,960,166 | 1,580 B | 1,431 |
-| Godot 4.3 | 4 | `7108489827279775362` | 64 | 29,989,606–29,991,582 | 1,580 B | 1,433 |
-| Godot 4.3 | 8 | `7812114716214249382` | 64 | 30,048,294–30,050,206 | 1,580 B | 1,437 |
+| Godot 4.7.2 | 2 | `7234891169802284745` | 64 | 37,879,757–37,881,909 | 1,380 B | 1,563 |
+| Godot 4.7.2 | 4 | `7108489827279775362` | 64 | 37,913,485–37,915,453 | 1,380 B | 1,565 |
+| Godot 4.7.2 | 8 | `7812114716214249382` | 64 | 37,976,381–37,978,325 | 1,380 B | 1,569 |
+| Godot 4.3 | 2 | `7234891169802284745` | 64 | 29,974,150–29,976,174 | 1,580 B | 1,431 |
+| Godot 4.3 | 4 | `7108489827279775362` | 64 | 30,005,614–30,007,590 | 1,580 B | 1,433 |
+| Godot 4.3 | 8 | `7812114716214249382` | 64 | 30,064,302–30,066,214 | 1,580 B | 1,437 |
 
 The existing shared-host timing budget remains unchanged: investigate a steady
 p50 above twice the measured median on the same hardware, and do not turn

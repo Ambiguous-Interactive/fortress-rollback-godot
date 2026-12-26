@@ -8,6 +8,9 @@ const LONG_RUN_REPEATS: int = 2
 const LONG_RUN_HOLD_EVERY: int = 256
 const LONG_RUN_HOLD_ATTEMPTS: int = 12
 const LONG_RUN_CHECKSUMS: Dictionary = { 2: 7234891169802284745, 4: 7108489827279775362, 8: 7812114716214249382 }
+const LONG_RUN_STALLS: int = 155
+const LONG_RUN_ROLLBACKS: int = 1024
+const LONG_RUN_STEPS: int = 8347
 
 var _live: LiveMemory
 var _peak_plan_requests: int
@@ -79,6 +82,8 @@ class AllocationMeter:
 	var library_bytes: int = 0
 	var client_objects: int = 0
 	var client_bytes: int = 0
+	var _library_entry_objects: int = 0
+	var _library_entry_bytes: int = 0
 
 
 	func begin_frame() -> void:
@@ -90,6 +95,20 @@ class AllocationMeter:
 		entry_objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 		entry_bytes = OS.get_static_memory_usage()
 		observe_library()
+
+
+	func library_begin() -> void:
+		_library_entry_objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		_library_entry_bytes = OS.get_static_memory_usage()
+
+
+	func library_end() -> void:
+		var now_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		var now_bytes: int = OS.get_static_memory_usage()
+		library_objects = maxi(library_objects, now_objects - frame_objects)
+		library_bytes = maxi(library_bytes, now_bytes - frame_bytes)
+		entry_objects += now_objects - _library_entry_objects
+		entry_bytes += now_bytes - _library_entry_bytes
 
 
 	func observe_library() -> void:
@@ -135,20 +154,22 @@ class MeterGame:
 	func save_state(_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		if meter != null:
 			meter.callback_begin()
-			meter.callback_end()
+			meter.library_begin()
 		writer.write_bytes(state)
 		if meter != null:
-			meter.observe_library()
+			meter.library_end()
+			meter.callback_end()
 		return saved
 
 
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		if meter != null:
 			meter.callback_begin()
-			meter.callback_end()
+			meter.library_begin()
 		var ok: bool = reader.read_into(state) == Status.Code.OK and reader.is_complete()
 		if meter != null:
-			meter.observe_library()
+			meter.library_end()
+			meter.callback_end()
 		return ok
 
 
@@ -263,7 +284,23 @@ func _allocation_control() -> Dictionary:
 	if held - before != ALLOCATION_CONTROL_OBJECTS or held - released != ALLOCATION_CONTROL_OBJECTS:
 		push_error("Godot object counter missed the retained objects: before=%d held=%d released=%d" % [before, held, released])
 		return { }
-	return { "objects": ALLOCATION_CONTROL_OBJECTS, "growth": held - before, "release": held - released }
+	var meter: AllocationMeter = AllocationMeter.new()
+	meter.begin_frame()
+	var library_keep: Array[RefCounted] = []
+	for _index: int in range(ALLOCATION_CONTROL_OBJECTS):
+		library_keep.append(RefCounted.new())
+	meter.callback_begin()
+	var client_keep: Array[RefCounted] = []
+	for _index: int in range(ALLOCATION_CONTROL_OBJECTS):
+		client_keep.append(RefCounted.new())
+	meter.callback_end()
+	var measured: Dictionary = meter.report()
+	library_keep.clear()
+	client_keep.clear()
+	if measured.library_objects != ALLOCATION_CONTROL_OBJECTS or measured.client_objects != ALLOCATION_CONTROL_OBJECTS or measured.client_bytes <= 0:
+		push_error("AllocationMeter missed retained allocations: %s" % [str(measured)])
+		return { }
+	return { "objects": ALLOCATION_CONTROL_OBJECTS, "growth": held - before, "release": held - released, "meter": measured }
 
 
 func _append_profile(profile: String, rows: Array[Dictionary]) -> bool:
@@ -316,11 +353,11 @@ func _append_allocation_paths(rows: Array[Dictionary]) -> bool:
 
 func _measure_driver_path(players: int, workload: String, byte_only: bool, owned_read: bool) -> Dictionary:
 	var game: MeterGame = MeterGame.new(players, owned_read)
+	var meter: AllocationMeter = AllocationMeter.new()
+	game.meter = meter
 	var base_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	var base_bytes: int = OS.get_static_memory_usage()
 	var session: RefCounted = _session(players)
-	var meter: AllocationMeter = AllocationMeter.new()
-	game.meter = meter
 	var driver: RefCounted = Driver.new(session, game)
 	var retained_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT)) - base_objects
 	var retained_bytes: int = OS.get_static_memory_usage() - base_bytes
@@ -425,8 +462,10 @@ func _long_run(players: int, repetition: int) -> Dictionary:
 	if session.status().current_frame != LONG_RUN_FRAMES or !live.contiguous or live.count != LONG_RUN_FRAMES - QUEUE_CAPACITY + 1:
 		push_error("long-run workload %d/%d did not reach its expected sample count" % [players, repetition + 1])
 		return { }
-	if stalls == 0 or rollbacks == 0:
-		push_error("long-run workload %d/%d missed backpressure or rollback" % [players, repetition + 1])
+	if steps != LONG_RUN_STEPS or stalls != LONG_RUN_STALLS or rollbacks != LONG_RUN_ROLLBACKS or stats.max_rollback_depth != _prediction_window - 1:
+		push_error(
+			"long-run workload %d/%d schedule differs: steps=%d stalls=%d rollbacks=%d depth=%d" % [players, repetition + 1, steps, stalls, rollbacks, stats.max_rollback_depth]
+		)
 		return { }
 	if game.checksum != LONG_RUN_CHECKSUMS[players]:
 		push_error("long-run workload %d/%d checksum differs: %d" % [players, repetition + 1, game.checksum])

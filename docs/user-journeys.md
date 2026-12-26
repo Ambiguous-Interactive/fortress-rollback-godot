@@ -84,8 +84,8 @@ sample workload; p99 equals p95 with 15 samples):
 
 Path-specific allocation separation and 8,192-frame bounded-memory controls are
 published in the same [hot-path report](experiments/session-hot-path-performance.md#allocation-separation-and-long-run-memory-control).
-The standard workload retained 43,802–105,938 live bytes and 18–24 objects
-after configuration on Godot 4.7.2, and 47,525–116,477 bytes and 18–24 objects
+The standard workload retained 42,526–104,662 live bytes and 17–23 objects
+after configuration on Godot 4.7.2, and 46,105–115,057 bytes and 17–23 objects
 on Godot 4.3, below the configured 16 MiB budget. All 2/4/8-player long runs
 kept the same first and last live bytes and object count while exercising wrap,
 rollback and backpressure, with the published checksums unchanged.
