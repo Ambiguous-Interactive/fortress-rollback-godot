@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 import mobile
-from native_archive import validate_archive
+from native_archive import extract_files, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -91,13 +91,12 @@ def install_package(project, archive_path, target):
             files[file.relative_to(project).as_posix()] = file.read_bytes()
     _write_archive(archive_path, files)
     try:
-        validate_archive(archive_path, root=ROOT, target=target)
+        validated = validate_archive(archive_path, root=ROOT, target=target)
     except Exception:
         archive_path.unlink(missing_ok=True)
         raise
     shutil.rmtree(addon)
-    with zipfile.ZipFile(archive_path) as archive:
-        archive.extractall(project)
+    extract_files(project, validated)
 
 
 def main():

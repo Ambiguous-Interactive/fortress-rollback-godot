@@ -6,11 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 from export import ARCH, CACHE, HERE, HOST, MACOS_CROSS_TARGET, ROOT, SCRATCH, editor_archive, prepared_editor
-from native_archive import validate_archive
+from native_archive import extract_files, validate_archive
 from verify_source import build_verified, verify_source
 
 sys.path.insert(0, str(ROOT / "scripts/reference"))
@@ -41,12 +40,11 @@ def editor(data, version):
 
 
 def qualify_driver(binary, addon):
-    validate_archive(addon, root=ROOT, target="linux")
+    files = validate_archive(addon, root=ROOT, target="linux")
     with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
         project = Path(directory)
         shutil.copytree(ROOT / "examples/offline", project / "examples/offline")
-        with zipfile.ZipFile(addon) as package:
-            package.extractall(project)
+        extract_files(project, files)
         (project / "project.godot").write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
         (project / ".godot").mkdir()
         (project / ".godot/extension_list.cfg").write_text("res://addons/fortress_native/fortress.gdextension\n")

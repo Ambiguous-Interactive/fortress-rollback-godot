@@ -315,7 +315,7 @@ class ReferenceContracts(unittest.TestCase):
             ('missing-script', 'native archive runtime differs'),
             ('changed-script', 'native archive runtime differs'),
             ('extra-file', 'native archive runtime differs'),
-            ('extra-directory', 'native archive runtime differs'),
+            ('extra-directory', 'unsupported native archive directory'),
             ('leaked-source', 'unsupported native addon file'),
             ('missing-notice', 'missing required file: NOTICE.txt'),
             ('stale-notice', 'does not name the pinned Fortress revision'),

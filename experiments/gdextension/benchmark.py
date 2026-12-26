@@ -8,10 +8,10 @@ import statistics
 import struct
 import subprocess
 import tempfile
-import zipfile
 from pathlib import Path
 
-from export import CACHE, HERE, SCRATCH, prepared_editor
+from export import CACHE, HERE, ROOT, SCRATCH, prepared_editor
+from native_archive import extract_files, validate_archive
 
 
 def run(command):
@@ -35,8 +35,8 @@ def main():
         project = Path(tmp)
         (project / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Benchmark"\n')
         shutil.copy(HERE / "bench.gd", project)
-        with zipfile.ZipFile(scratch / version / "linux/addon.zip") as archive:
-            archive.extractall(project)
+        files = validate_archive(scratch / version / "linux/addon.zip", root=ROOT, target="linux")
+        extract_files(project, files)
         (project / ".godot").mkdir()
         (project / ".godot/extension_list.cfg").write_text("res://addons/fortress_native/fortress.gdextension\n")
         base = [editor, "--headless", "--path", project]

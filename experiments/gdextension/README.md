@@ -16,7 +16,7 @@ Enable **Extensions Support** and turn off **Thread Support** in the Web export 
 Use the [Godot Web export instructions](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html#thread-and-extension-support)
 for hosting requirements.
 
-Prebuilt archives are validated before packaging or installation. The archive must contain exactly the runtime addon files, the native manifest and its referenced libraries, the pinned Fortress MIT license and a `NOTICE.txt` naming the pinned Fortress revision and godot-rust attribution. Development files, symlinks, duplicate or unsafe entries, missing libraries and stale attribution fail closed. Archives use fixed ZIP metadata so identical inputs produce identical bytes. Run the archive controls with `python3 -m unittest discover -s scripts/reference -p 'test_native_archive.py' -v`.
+Prebuilt archives are validated before packaging or installation. The archive must contain exactly the runtime addon files, the native manifest and its referenced libraries, the pinned Fortress MIT license and the canonical `NOTICE.txt` naming the pinned Fortress revision and godot-rust attribution. Development files, symlinks, duplicate or unsafe entries, missing libraries and stale attribution fail closed. Archives use fixed ZIP metadata so identical inputs produce identical bytes. Run the archive controls with `python3 -m unittest discover -s scripts/reference -p 'test_native_archive.py' -v`.
 
 Create a `FortressNativeSession` with `FortressNativeSession.new()`. For the network experiment, call `start(local_slot)` with slot 0 or 1.
 The other participant runs the same pinned Fortress crate with input type `[u8; 4]`, zero input delay and the default prediction window.

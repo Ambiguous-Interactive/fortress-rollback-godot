@@ -14,31 +14,25 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/gdextension"))
 import export
+import native_archive
 from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
 def native_members(root=ROOT, target="web"):
     runtime = runtime_snapshot(root)
-    pins = json.loads((root / "docs/reference/pins.json").read_text(encoding="utf-8"))
-    revision = pins["sources"]["fortress"]["revision"]
     license_bytes = (root / "docs/reference/licenses/fortress-LICENSE-MIT").read_bytes()
+    notice = (root / "experiments/gdextension/project/addons/fortress_native/NOTICE.txt").read_bytes()
     library = "fortress_gdextension_experiment.wasm" if target == "web" else "libfortress_gdextension_experiment.so"
     tag = "web.wasm32" if target == "web" else "linux.arm64"
     manifest = (
         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n\n'
         f'[libraries]\n{tag} = "res://addons/fortress_native/{library}"\n'
     )
-    notice = (
-        "Fortress Rollback GDExtension experiment\n\n"
-        "Fortress Rollback sources and license notices\n"
-        f"https://github.com/wallstop/fortress-rollback/tree/{revision}\n\n"
-        "The Godot binding uses godot-rust 0.5.5 under the Mozilla Public License 2.0.\n"
-    )
     members = dict(runtime)
     members.update({
         "addons/fortress_native/fortress.gdextension": manifest.encode("utf-8"),
-        "addons/fortress_native/NOTICE.txt": notice.encode("utf-8"),
+        "addons/fortress_native/NOTICE.txt": notice,
         "addons/fortress_native/Fortress-LICENSE-MIT.txt": license_bytes,
         f"addons/fortress_native/{library}": b"library-bytes",
     })
@@ -69,12 +63,19 @@ class NativeArchiveTests(unittest.TestCase):
                 self.assertIn("addons/fortress_native/fortress.gdextension", files)
                 self.assertIn("addons/fortress_rollback/core/native_driver.gd", files)
 
+    def test_normal_directory_entries_pass(self):
+        members = native_members(ROOT)
+        for directory in ("addons/", "addons/fortress_rollback/", "addons/fortress_rollback/core/", "addons/fortress_native/"):
+            members[directory] = b""
+        files = self.validate(members)
+        self.assertIn("addons/fortress_native/NOTICE.txt", files)
+
     def test_target_mismatch_fails(self):
         with self.assertRaisesRegex(ValueError, "has no web library"):
             self.validate(native_members(ROOT, "linux"), "web")
 
     def test_runtime_drift_fails(self):
-        for defect in ("missing", "changed", "extra", "extra-directory"):
+        for defect in ("missing", "changed", "extra"):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
                 script = "addons/fortress_rollback/core/native_driver.gd"
@@ -82,15 +83,13 @@ class NativeArchiveTests(unittest.TestCase):
                     del members[script]
                 elif defect == "changed":
                     members[script] = b"changed"
-                elif defect == "extra":
-                    members["addons/fortress_rollback/dev.gd"] = b"development only"
                 else:
-                    members["addons/fortress_rollback/dev-only/"] = b""
+                    members["addons/fortress_rollback/dev.gd"] = b"development only"
                 with self.assertRaisesRegex(ValueError, "native archive runtime differs"):
                     self.validate(members)
 
     def test_native_development_files_and_directories_fail(self):
-        for defect in ("source", "test", "tool", "directory"):
+        for defect in ("source", "test", "tool", "directory", "runtime-directory"):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
                 if defect == "source":
@@ -99,9 +98,11 @@ class NativeArchiveTests(unittest.TestCase):
                     members["addons/fortress_native/tests/test_peer.py"] = b"pass"
                 elif defect == "tool":
                     members["addons/fortress_native/Cargo.toml"] = b"[package]"
-                else:
+                elif defect == "directory":
                     members["addons/fortress_native/src/"] = b""
-                with self.assertRaisesRegex(ValueError, "unsupported native addon (file|directory)"):
+                else:
+                    members["addons/fortress_rollback/dev-only/"] = b""
+                with self.assertRaisesRegex(ValueError, "unsupported native (addon file|archive directory)"):
                     self.validate(members)
 
     def test_required_native_files_and_attribution_fail(self):
@@ -112,10 +113,14 @@ class NativeArchiveTests(unittest.TestCase):
             ("missing-manifest", "missing required file: fortress.gdextension"),
             ("stale-revision", "does not name the pinned Fortress revision"),
             ("missing-godot-rust", "lacks godot-rust attribution"),
+            ("stale-godot-version", "lacks godot-rust attribution"),
+            ("garbage-notice", "differs from canonical notice"),
+            ("extra-old-revision", "differs from canonical notice"),
             ("wrong-license", "differs from canonical notice"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
+                notice = members["addons/fortress_native/NOTICE.txt"]
                 if defect == "missing-notice":
                     del members["addons/fortress_native/NOTICE.txt"]
                 elif defect == "empty-notice":
@@ -125,11 +130,21 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "missing-manifest":
                     del members["addons/fortress_native/fortress.gdextension"]
                 elif defect == "stale-revision":
-                    members["addons/fortress_native/NOTICE.txt"] = members["addons/fortress_native/NOTICE.txt"].replace(
+                    members["addons/fortress_native/NOTICE.txt"] = notice.replace(
                         b"25e8020d1a5fd40c4f16b37f97b5ec5329a8566d", b"0" * 40)
                 elif defect == "missing-godot-rust":
-                    members["addons/fortress_native/NOTICE.txt"] = members["addons/fortress_native/NOTICE.txt"].replace(
-                        b"godot-rust", b"other-binding")
+                    members["addons/fortress_native/NOTICE.txt"] = notice.replace(b"godot-rust", b"other-binding")
+                elif defect == "stale-godot-version":
+                    members["addons/fortress_native/NOTICE.txt"] = notice.replace(b"godot-rust 0.5.5", b"godot-rust 0.0.1")
+                elif defect == "garbage-notice":
+                    members["addons/fortress_native/NOTICE.txt"] = (
+                        b"https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d "
+                        b"godot-rust 0.5.5 Mozilla Public License 2.0\n"
+                    )
+                elif defect == "extra-old-revision":
+                    members["addons/fortress_native/NOTICE.txt"] = notice + (
+                        b"\nhttps://github.com/wallstop/fortress-rollback/tree/d124c89080004d96971a629bb0427056ee1805e3\n"
+                    )
                 else:
                     members["addons/fortress_native/Fortress-LICENSE-MIT.txt"] = b"invented notice\n"
                 with self.assertRaisesRegex(ValueError, message):
@@ -144,7 +159,8 @@ class NativeArchiveTests(unittest.TestCase):
             ("outside-addon", "library path differs"),
             ("traversal", "unsafe native archive entry"),
             ("no-libraries", "has no libraries"),
-            ("web-not-wasm", "no Web side module"),
+            ("extra-tag", "library tag differs"),
+            ("wrong-library", "library path differs"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
@@ -166,7 +182,11 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "traversal":
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         "res://addons/fortress_native/", "res://addons/fortress_native/../").encode("utf-8")
-                elif defect == "web-not-wasm":
+                elif defect == "extra-tag":
+                    members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
+                        "[libraries]\n", '[libraries]\ndev = "res://addons/fortress_native/src"\n').encode("utf-8")
+                    members["addons/fortress_native/src/extension.rs"] = b"fn main() {}"
+                elif defect == "wrong-library":
                     members["addons/fortress_native/fortress_gdextension_experiment.so"] = members.pop(library)
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         "fortress_gdextension_experiment.wasm", "fortress_gdextension_experiment.so").encode("utf-8")
@@ -180,9 +200,14 @@ class NativeArchiveTests(unittest.TestCase):
     def test_unsafe_duplicate_and_symlink_entries_fail(self):
         for defect, message in (
             ("duplicate", "duplicate entries"),
+            ("file-directory-conflict", "duplicate entries"),
             ("traversal", "unsafe native archive entry"),
             ("absolute", "unsafe native archive entry"),
             ("backslash", "unsafe native archive entry"),
+            ("dot-notice", "unsafe native archive entry"),
+            ("dot-manifest", "unsafe native archive entry"),
+            ("dot-runtime", "unsafe native archive entry"),
+            ("empty-segment", "unsafe native archive entry"),
             ("unsupported-root", "unsupported native archive entry"),
             ("symlink", "symlink"),
             ("nonregular", "nonregular entry"),
@@ -196,6 +221,9 @@ class NativeArchiveTests(unittest.TestCase):
                             for name, data in members.items():
                                 archive.writestr(name, data)
                             archive.writestr("addons/fortress_native/NOTICE.txt", b"duplicate")
+                elif defect == "file-directory-conflict":
+                    members["addons/fortress_native/NOTICE.txt/"] = b""
+                    write_archive(self.archive, members)
                 elif defect == "traversal":
                     members["../evil"] = b"evil"
                     write_archive(self.archive, members)
@@ -204,6 +232,18 @@ class NativeArchiveTests(unittest.TestCase):
                     write_archive(self.archive, members)
                 elif defect == "backslash":
                     members["addons\\fortress_native\\evil"] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "dot-notice":
+                    members["addons/fortress_native/./NOTICE.txt"] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "dot-manifest":
+                    members["addons/fortress_native/./fortress.gdextension"] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "dot-runtime":
+                    members["addons/fortress_rollback/./core/config.gd"] = b"evil"
+                    write_archive(self.archive, members)
+                elif defect == "empty-segment":
+                    members["addons/fortress_native//NOTICE.txt"] = b"evil"
                     write_archive(self.archive, members)
                 elif defect == "unsupported-root":
                     members["scripts/evil.py"] = b"evil"
@@ -225,6 +265,18 @@ class NativeArchiveTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     validate_archive(self.archive, root=ROOT, target="web")
 
+    def test_archive_size_limits_fail(self):
+        members = native_members(ROOT)
+        with mock.patch.object(native_archive, "MAX_ENTRIES", 2):
+            with self.assertRaisesRegex(ValueError, "too many entries"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_MEMBER_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "member exceeds the size limit"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_UNCOMPRESSED_BYTES", 100):
+            with self.assertRaisesRegex(ValueError, "exceeds the uncompressed size limit"):
+                self.validate(members)
+
 
 class NativePackageBuilderTests(unittest.TestCase):
     def setUp(self):
@@ -238,6 +290,7 @@ class NativePackageBuilderTests(unittest.TestCase):
         shutil.copyfile(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", canonical)
         shutil.copyfile(ROOT / "docs/reference/pins.json", self.root / "docs/reference/pins.json")
         shutil.copytree(ROOT / "experiments/gdextension/project", self.root / "experiments/gdextension/project")
+        shutil.copyfile(ROOT / "experiments/gdextension/Cargo.toml", self.root / "experiments/gdextension/Cargo.toml")
         library = self.root / "cache/target/gdextension/release/libfortress_gdextension_experiment.so"
         library.parent.mkdir(parents=True)
         library.write_bytes(b"native-library")
