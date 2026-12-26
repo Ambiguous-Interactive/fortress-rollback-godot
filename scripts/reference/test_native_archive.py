@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import unittest
 from unittest import mock
 import warnings
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/gdextension"))
@@ -187,7 +189,7 @@ class NativeArchiveTests(unittest.TestCase):
             ("missing-host", "web library set differs"),
             ("unrelated-tag", "web library set differs"),
             ("unquoted-entry", "invalid native manifest line"),
-            ("comment-line", "invalid native manifest line"),
+            ("hash-comment", "invalid native manifest line"),
         ):
             with self.subTest(defect=defect):
                 members = native_members(ROOT)
@@ -230,14 +232,83 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "unquoted-entry":
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         'entry_symbol = "gdext_rust_init"', "entry_symbol = gdext_rust_init").encode("utf-8")
-                elif defect == "comment-line":
-                    members["addons/fortress_native/fortress.gdextension"] = ("; comment\n" + manifest).encode("utf-8")
+                elif defect == "hash-comment":
+                    members["addons/fortress_native/fortress.gdextension"] = ("# comment\n" + manifest).encode("utf-8")
                 else:
                     members["addons/fortress_native/fortress.gdextension"] = (
                         '[configuration]\nentry_symbol = "gdext_rust_init"\ncompatibility_minimum = "4.3"\n'
                     ).encode("utf-8")
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members)
+
+    def test_manifest_comments_and_whitespace_pass(self):
+        members = native_members(ROOT)
+        manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+        manifest = "; leading comment\n" + manifest.replace(
+            'entry_symbol = "gdext_rust_init"', 'entry_symbol   =   "gdext_rust_init"  ; inline comment')
+        members["addons/fortress_native/fortress.gdextension"] = manifest.encode("utf-8")
+        files = self.validate(members)
+        self.assertIn("addons/fortress_native/fortress.gdextension", files)
+
+    def test_windows_library_sets(self):
+        members = native_members(ROOT, "windows")
+        manifest = members["addons/fortress_native/fortress.gdextension"].decode("utf-8")
+        members["addons/fortress_native/fortress.gdextension"] = manifest.replace("windows.x86_64", "windows.arm64").encode("utf-8")
+        self.validate(members, "windows")
+        both = manifest.replace(
+            "[libraries]\n",
+            '[libraries]\nwindows.arm64 = "res://addons/fortress_native/fortress_gdextension_experiment.dll"\n',
+        )
+        members["addons/fortress_native/fortress.gdextension"] = both.encode("utf-8")
+        with self.assertRaisesRegex(ValueError, "windows library set differs"):
+            self.validate(members, "windows")
+        cross = manifest.replace(
+            "[libraries]\n",
+            '[libraries]\nlinux.arm64 = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n',
+        )
+        members["addons/fortress_native/fortress.gdextension"] = cross.encode("utf-8")
+        members["addons/fortress_native/libfortress_gdextension_experiment.so"] = b"host"
+        self.validate(members, "windows")
+
+    def test_unicode_path_extra_field_fails(self):
+        raw = b"../../evil_library"
+        decoded = b"addons/fortress_native/libfortress_gdextension_experiment.so"
+        extra = struct.pack("<HHB", 0x7075, 1 + 4 + len(decoded), 1) + struct.pack("<I", zlib.crc32(raw)) + decoded
+        members = native_members(ROOT, "linux")
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+            info = zipfile.ZipInfo(raw.decode("ascii"))
+            info.extra = extra
+            archive.writestr(info, b"MALICIOUS_LIBRARY_PAYLOAD")
+        with self.assertRaisesRegex(ValueError, "name differs from raw name"):
+            validate_archive(self.archive, root=ROOT, target="linux")
+
+    def test_directory_payload_and_corruption_fail(self):
+        members = native_members(ROOT)
+        members["addons/"] = b"payload"
+        with self.assertRaisesRegex(ValueError, "directory has data"):
+            self.validate(members)
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+            info = zipfile.ZipInfo("addons/")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, b"")
+        data = bytearray(self.archive.read_bytes())
+        offset = data.index(b"PK\x03\x04")
+        name_length = int.from_bytes(data[offset + 26:offset + 28], "little")
+        extra_length = int.from_bytes(data[offset + 28:offset + 30], "little")
+        data[offset + 30 + name_length + extra_length + 1] ^= 0xFF
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
+            validate_archive(self.archive, root=ROOT, target="web")
+
+    def test_hostile_zip_metadata_fails_as_value_error(self):
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            info = zipfile.ZipInfo("addons/fortress_native/NOTICE.txt")
+            info.extract_version = 237
+            archive.writestr(info, b"x")
+        with self.assertRaisesRegex(ValueError, "not readable"):
+            validate_archive(self.archive, root=ROOT, target="web")
 
     def test_unsafe_duplicate_and_symlink_entries_fail(self):
         for defect, message in (
@@ -372,6 +443,9 @@ class NativeArchiveTests(unittest.TestCase):
                 self.validate(members)
         with mock.patch.object(native_archive, "MAX_ARCHIVE_BYTES", 10):
             with self.assertRaisesRegex(ValueError, "archive size limit"):
+                self.validate(members)
+        with mock.patch.object(native_archive, "MAX_CENTRAL_DIRECTORY_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "central directory exceeds the size limit"):
                 self.validate(members)
         with mock.patch.object(native_archive, "MAX_NAME_BYTES", 10):
             with self.assertRaisesRegex(ValueError, "name exceeds the size limit"):

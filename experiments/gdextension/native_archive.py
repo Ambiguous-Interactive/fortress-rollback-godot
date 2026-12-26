@@ -26,6 +26,7 @@ MAX_ENTRIES = 512
 MAX_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_CENTRAL_DIRECTORY_BYTES = 4 * 1024 * 1024
 MAX_NAME_BYTES = 512
 MAX_PATH_SEGMENTS = 16
 LIBRARIES = {
@@ -49,7 +50,7 @@ IOS_FILES = (
 HOST_TAGS = frozenset({"linux.arm64", "linux.x86_64", "macos.arm64", "macos.x86_64", "windows.arm64", "windows.x86_64"})
 WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)), *(f"LPT{index}" for index in range(1, 10))})
 MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
-MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+) = "([^"\\]*)"$')
+MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"\\]*)"\s*(?:;.*)?$')
 
 
 def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
@@ -60,9 +61,12 @@ def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
     sections: dict[str, dict[str, str]] = {}
     current: str | None = None
     for number, line in enumerate(text.splitlines(), 1):
-        if not line:
+        stripped = line.strip()
+        if not stripped or stripped.startswith(";"):
             continue
-        section = MANIFEST_SECTION.fullmatch(line)
+        if stripped.startswith("#"):
+            raise ValueError(f"invalid native manifest line {number}")
+        section = MANIFEST_SECTION.fullmatch(stripped)
         if section:
             name = section.group(1)
             if name not in ("configuration", "libraries") or name in sections:
@@ -70,7 +74,7 @@ def _manifest_sections(data: bytes) -> dict[str, dict[str, str]]:
             sections[name] = {}
             current = name
             continue
-        entry = MANIFEST_ENTRY.fullmatch(line)
+        entry = MANIFEST_ENTRY.fullmatch(stripped)
         if current is None or entry is None:
             raise ValueError(f"invalid native manifest line {number}")
         key, value = entry.groups()
@@ -97,6 +101,47 @@ def _canonical_name(name: str, *, directory: bool = False) -> str:
     return "/".join(segments)
 
 
+def _has_unicode_path_extra(extra: bytes) -> bool:
+    offset = 0
+    while offset + 4 <= len(extra):
+        header_id = int.from_bytes(extra[offset:offset + 2], "little")
+        size = int.from_bytes(extra[offset + 2:offset + 4], "little")
+        if header_id == 0x7075:
+            return True
+        offset += 4 + size
+    return False
+
+
+def _check_central_directory(archive_path: Path) -> None:
+    size = archive_path.stat().st_size
+    if size > MAX_ARCHIVE_BYTES:
+        raise ValueError("native archive exceeds the archive size limit")
+    tail_size = min(size, 65557)
+    with archive_path.open("rb") as stream:
+        stream.seek(size - tail_size)
+        tail = stream.read(tail_size)
+    offset = len(tail)
+    while True:
+        offset = tail.rfind(b"PK\x05\x06", 0, offset)
+        if offset < 0:
+            return
+        if offset + 22 <= len(tail):
+            comment_length = int.from_bytes(tail[offset + 20:offset + 22], "little")
+            if offset + 22 + comment_length == len(tail):
+                break
+    entries = int.from_bytes(tail[offset + 10:offset + 12], "little")
+    central_size = int.from_bytes(tail[offset + 12:offset + 16], "little")
+    central_offset = int.from_bytes(tail[offset + 16:offset + 20], "little")
+    if entries == 0xFFFF or central_size == 0xFFFFFFFF or central_offset == 0xFFFFFFFF:
+        raise ValueError("native archive uses unsupported ZIP64 metadata")
+    if entries > MAX_ENTRIES:
+        raise ValueError("native archive has too many entries")
+    if central_size > MAX_CENTRAL_DIRECTORY_BYTES:
+        raise ValueError("native archive central directory exceeds the size limit")
+    if central_offset + central_size > size:
+        raise ValueError("native archive central directory is invalid")
+
+
 def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
     chunks = []
     total = 0
@@ -116,8 +161,7 @@ def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) ->
 
 
 def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
-    if archive_path.stat().st_size > MAX_ARCHIVE_BYTES:
-        raise ValueError("native archive exceeds the archive size limit")
+    _check_central_directory(archive_path)
     try:
         with zipfile.ZipFile(archive_path) as archive:
             infos = archive.infolist()
@@ -131,6 +175,8 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
             total = 0
             for info in infos:
                 name = info.filename
+                if name != info.orig_filename or _has_unicode_path_extra(info.extra):
+                    raise ValueError(f"native archive entry name differs from raw name: {name}")
                 mode = info.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     raise ValueError(f"native archive contains a symlink: {name}")
@@ -141,11 +187,15 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
                         raise ValueError(f"native archive contains a nonregular entry: {name}")
                 elif file_type not in (0, stat.S_IFREG):
                     raise ValueError(f"native archive contains a nonregular entry: {name}")
-                canonical = _canonical_name(name, directory=is_directory)
+                canonical = _canonical_name(info.orig_filename, directory=is_directory)
                 if canonical in seen:
                     raise ValueError("native archive contains duplicate entries")
                 seen.add(canonical)
                 if is_directory:
+                    if info.file_size != 0 or info.compress_size > 64:
+                        raise ValueError(f"native archive directory has data: {name}")
+                    if _read_member(archive, info, 0):
+                        raise ValueError(f"native archive directory has data: {name}")
                     directories.add(canonical)
                     continue
                 if info.file_size > MAX_MEMBER_BYTES:
@@ -156,8 +206,8 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
                     raise ValueError("native archive exceeds the uncompressed size limit")
                 files[canonical] = data
             return files, directories
-    except zipfile.BadZipFile as error:
-        raise ValueError(f"native archive is not a valid ZIP file: {archive_path}") from error
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as error:
+        raise ValueError(f"native archive is not readable: {archive_path}") from error
 
 
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
@@ -193,8 +243,9 @@ def _validate_target_libraries(target: str, tags: set[str]) -> None:
         if tags != {"macos"}:
             raise ValueError("native archive macos library set differs")
     elif target == "windows":
+        windows = tags & {"windows.x86_64", "windows.arm64"}
         host = tags & (HOST_TAGS - {"windows.x86_64", "windows.arm64"})
-        if "windows.x86_64" not in tags or len(host) > 1 or len(tags) != 1 + len(host):
+        if len(windows) != 1 or len(host) > 1 or len(tags) != 1 + len(host):
             raise ValueError("native archive windows library set differs")
     elif target == "android":
         host = tags & HOST_TAGS
