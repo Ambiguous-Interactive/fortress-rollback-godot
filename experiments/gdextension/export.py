@@ -55,6 +55,13 @@ def _write_archive(archive_path, files) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _library_path(addon, target, tag):
+    relative = Path(LIBRARIES[tag])
+    if target == "android" and tag.startswith("android."):
+        return addon / tag / relative.name
+    return addon / relative.name
+
+
 def install_package(project, archive_path, target):
     project = Path(project)
     if _is_link(project) or not project.is_dir():
@@ -63,23 +70,19 @@ def install_package(project, archive_path, target):
     manifest = addon / "fortress.template"
     native = CACHE / "target/gdextension"
     libraries = {f"{HOST}.{ARCH}": native / "release" / LIB}
-    expected_tags = {f"{HOST}.{ARCH}"}
+    staged_tags: set[str] = set()
     if target == "macos":
         libraries = {}
-        expected_tags = {"macos"}
+        staged_tags = {"macos"}
     if target == "windows" and HOST != "windows":
         libraries["windows.x86_64"] = native / f"x86_64-pc-windows-gnu/release/{STEM}.dll"
-        expected_tags.add("windows.x86_64")
     if target == "web":
         libraries["web.wasm32"] = native / "wasm32-unknown-emscripten/release" / f"{STEM}.wasm"
-        expected_tags.add("web.wasm32")
     if target in ("ios", "android"):
-        expected_tags.update({"ios"} if target == "ios" else {"android.arm64", "android.x86_64"})
+        staged_tags.update({"ios"} if target == "ios" else {"android.arm64", "android.x86_64"})
     destinations = [addon / "Fortress-LICENSE-MIT.txt", manifest, addon / "fortress.gdextension"]
-    for tag in expected_tags:
-        relative = LIBRARIES[tag]
-        name = Path(relative).name
-        destinations.append(addon / tag / name if target == "android" and tag.startswith("android.") else addon / name)
+    for tag in set(libraries) | staged_tags:
+        destinations.append(_library_path(addon, target, tag))
     for destination in destinations:
         _check_symlink_components(project, destination.relative_to(project))
     with tempfile.TemporaryDirectory(prefix=".fortress-package-", dir=project.parent) as temporary:
@@ -94,13 +97,13 @@ def install_package(project, archive_path, target):
         shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
         entries = []
         for tag, source in libraries.items():
-            folder = addon / tag if target == "android" and tag.startswith("android.") else addon
-            folder.mkdir(exist_ok=True)
+            destination = _library_path(addon, target, tag)
+            destination.parent.mkdir(parents=True, exist_ok=True)
             if source.is_dir():
-                shutil.copytree(source, folder / source.name)
+                shutil.copytree(source, destination)
             else:
-                shutil.copy(source, folder)
-            resource = (folder / source.name).relative_to(project).as_posix()
+                shutil.copy(source, destination)
+            resource = destination.relative_to(project).as_posix()
             entries.append(f'{tag} = "res://{resource}"')
         (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n", newline="\n")
     manifest.unlink()

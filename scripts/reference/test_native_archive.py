@@ -1379,6 +1379,16 @@ class NativePackageBuilderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symlink or junction"):
                 export.install_package(linked_dotdot, self.root / "parent-link.zip", "linux")
             self.assertFalse((self.root / "parent-link.zip").exists())
+            for target in ("android", "ios"):
+                mobile_project = self.project(f"mobile-{target}")
+                os.symlink(outside / "victim.so",
+                           mobile_project / "addons/fortress_native/libfortress_gdextension_experiment.so")
+                with mock.patch.object(export.mobile, "libraries") as libraries:
+                    with self.assertRaisesRegex(ValueError, "symlink or junction"):
+                        export.install_package(mobile_project, self.root / f"{target}.zip", target)
+                    libraries.assert_not_called()
+                self.assertFalse((self.root / f"{target}.zip").exists())
+            self.assertEqual(list(outside.iterdir()), [])
 
 
 if __name__ == "__main__":
