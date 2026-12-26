@@ -172,20 +172,20 @@ def macho_export_trie(symbol, address=0x1000):
     return prefix + encoded + wasm_u32(len(terminal)) + terminal + b"\x00"
 
 
-def macho_section_header(data, offset, name, address, size, file_offset, alignment=2):
+def macho_section_header(data, offset, name, address, size, file_offset, alignment=2, flags=0x80000400):
     data[offset:offset + 16] = name.ljust(16, b"\0")
     data[offset + 16:offset + 32] = b"__TEXT".ljust(16, b"\0")
     data[offset + 32:offset + 40] = address.to_bytes(8, "little")
     data[offset + 40:offset + 48] = size.to_bytes(8, "little")
     data[offset + 48:offset + 52] = file_offset.to_bytes(4, "little")
     data[offset + 52:offset + 56] = alignment.to_bytes(4, "little")
-    data[offset + 64:offset + 68] = (0x80000400).to_bytes(4, "little")
+    data[offset + 64:offset + 68] = flags.to_bytes(4, "little")
 
 
 def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None, trie=None,
-               image_base=0, empty_code_section=False, code_section=True, code_file_offset=0x1000):
+               image_base=0, empty_code_section=False, code_section=True, code_file_offset=0x1000, data_section=False):
     trie = macho_export_trie(symbol) if trie is None else trie
-    sections = int(code_section) + int(empty_code_section)
+    sections = int(code_section) + int(empty_code_section) + int(data_section)
     commands = []
     if version_min is None:
         commands.append((0x32, 24, platform.to_bytes(4, "little") + b"\x00" * 12))
@@ -199,9 +199,13 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
     header_end = 32 + command_bytes
     code_offset = 0x1000
     code_size = 0x100
+    data_offset = 0x1200
+    data_size = 0x100
     total = header_end + len(trie)
     if code_section:
         total = max(total, code_file_offset + code_size)
+    if data_section:
+        total = max(total, data_offset + data_size)
     data = bytearray(total)
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
@@ -233,6 +237,10 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
             if empty_code_section:
                 macho_section_header(data, segment + 72 + 80 * section_index, b"__empty",
                                      image_base + 0x2000, 0, 0, alignment=0)
+                section_index += 1
+            if data_section:
+                macho_section_header(data, segment + 72 + 80 * section_index, b"__const",
+                                     image_base + data_offset, data_size, data_offset, flags=0)
         elif command == 0x80000022:
             data[offset + 40:offset + 44] = header_end.to_bytes(4, "little")
             data[offset + 44:offset + 48] = len(trie).to_bytes(4, "little")
@@ -243,9 +251,11 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
     return bytes(data)
 
 
-def macho_symtab_only(architecture, symbol=b"_gdext_rust_init", *, section=1, value=0x1000):
-    data = bytearray(macho_thin(architecture, symbol=symbol, version_min=0x25))
-    symtab = 32 + 16 + 152
+def macho_symtab_only(architecture, symbol=b"_gdext_rust_init", *, section=1, value=0x1000, **fixture):
+    data = bytearray(macho_thin(architecture, symbol=symbol, version_min=0x25, **fixture))
+    sections = (int(fixture.get("code_section", True)) + int(fixture.get("empty_code_section", False))
+                + int(fixture.get("data_section", False)))
+    symtab = 32 + 16 + 72 + 80 * sections
     data[symtab:symtab + 4] = (0x2).to_bytes(4, "little")
     data[symtab + 4:symtab + 8] = (48).to_bytes(4, "little")
     symbol_offset = len(data)
@@ -550,6 +560,8 @@ class NativeArchiveTests(unittest.TestCase):
              macho_thin("arm64", version_min=0x25, code_section=False, empty_code_section=True), "format differs"),
             ("symtab-zero-section", "ios", ios_device, macho_symtab_only("arm64", section=0), "entry symbol"),
             ("symtab-missing-section", "ios", ios_device, macho_symtab_only("arm64", section=2), "entry symbol"),
+            ("symtab-nonexecutable-section", "ios", ios_device,
+             macho_symtab_only("arm64", section=2, data_section=True), "entry symbol"),
             ("symtab-zero-value", "ios", ios_device, macho_symtab_only("arm64", value=0), "entry symbol"),
             ("symtab-unmapped-value", "ios", ios_device, macho_symtab_only("arm64", value=0x4000), "entry symbol"),
         )
@@ -561,6 +573,8 @@ class NativeArchiveTests(unittest.TestCase):
                     self.validate(members, target)
         members = native_members(ROOT, "ios")
         members[ios_device] = macho_symtab_only("arm64")
+        self.validate(members, "ios")
+        members[ios_device] = macho_symtab_only("arm64", section=1, data_section=True)
         self.validate(members, "ios")
         members[ios_device] = macho_thin("arm64", version_min=0x25, empty_code_section=True)
         self.validate(members, "ios")

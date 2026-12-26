@@ -432,8 +432,7 @@ def _macho_symtab_contains(
     string_size: int,
     target: bytes,
     tag: str,
-    executable_ranges: list[tuple[int, int]],
-    section_count: int,
+    executable_sections: dict[int, tuple[int, int]],
 ) -> bool:
     slice_size = end - start
     if symbol_offset + symbol_count * 16 > slice_size or string_offset + string_size > slice_size:
@@ -451,10 +450,10 @@ def _macho_symtab_contains(
         kind = data[symbol + 4]
         section = data[symbol + 5]
         value = int.from_bytes(data[symbol + 8:symbol + 16], "little")
+        found = executable_sections.get(section)
         if (
             (kind & 0x0E) == 0x0E and kind & 0x01 and not kind & 0x10 and not kind & 0xE0
-            and value != 0 and 1 <= section <= section_count
-            and any(start <= value < stop for start, stop in executable_ranges)
+            and value != 0 and found is not None and found[0] <= value < found[1]
         ):
             return True
     return False
@@ -479,6 +478,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
     offset = start + 32
     platforms: list[int] = []
     executable_ranges: list[tuple[int, int]] = []
+    executable_sections: dict[int, tuple[int, int]] = {}
     image_base: int | None = None
     section_count = 0
     loadable_segments = 0
@@ -536,7 +536,9 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
                             or section_addr != vmaddr + section_offset - file_offset
                             or section_addr + section_size > vmaddr + vmsize):
                         raise ValueError(f"native archive library format differs: {tag}")
-                    executable_ranges.append((section_addr, section_addr + section_size))
+                    section_range = (section_addr, section_addr + section_size)
+                    executable_ranges.append(section_range)
+                    executable_sections[section_count + index + 1] = section_range
             section_count += sections
         elif command in (0x22, 0x80000022):
             if size < 48:
@@ -583,7 +585,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
         if not _macho_export_contains(trie, target, tag, executable_ranges, image_base or 0):
             raise ValueError(f"native archive library entry symbol differs: {tag}")
     elif symtab is not None:
-        if not _macho_symtab_contains(data, start, end, *symtab, target, tag, executable_ranges, section_count):
+        if not _macho_symtab_contains(data, start, end, *symtab, target, tag, executable_sections):
             raise ValueError(f"native archive library entry symbol differs: {tag}")
     else:
         raise ValueError(f"native archive library entry symbol differs: {tag}")
