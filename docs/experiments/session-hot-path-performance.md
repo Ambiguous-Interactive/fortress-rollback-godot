@@ -1028,9 +1028,11 @@ requires the object counter to show all 256 allocations and releases.
 
 | Engine | Process baseline live bytes / objects | Process peak before / after | 1 MiB control growth / release | 256-object control growth / release |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 37,700,361 / 1,540 | 49,463,911 / 49,463,911 B | 1,048,608 / 1,048,608 B | 256 / 256 |
-| Godot 4.3 | 29,795,671 / 1,408 | 39,967,776 / 39,967,776 B | 1,048,592 / 1,048,592 B | 256 / 256 |
+| Godot 4.7.2 | 37,697,805 / 1,540 | 49,469,883 / 49,469,883 B | 1,048,608 / 1,048,608 B | 256 / 256 |
+| Godot 4.3 | 29,793,535 / 1,408 | 39,977,216 / 39,977,216 B | 1,048,592 / 1,048,592 B | 256 / 256 |
 
+Absolute live bytes include the process baseline and can vary between process
+launches; the equal first/last checks and positive controls are the assertions.
 The process baseline includes the engine and script; it is not charged to the
 library. Below, retained bytes and objects are the live growth from a fresh
 game state to the configured session and driver. `Required payload bytes` is
@@ -1044,39 +1046,39 @@ each player's `InputResult` during the callback.
 
 | Engine | Players | Retained bytes / objects | Required payload bytes | `step` reuse library obj / B | `step` owned client obj / B | `step_local` reuse library obj / B |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 2 | 43,802 / 18 | 84,742 | 5 / 9,000 | 2 / 2,168 | 6 / 10,156 |
-| Godot 4.7.2 | 4 | 64,538 / 20 | 87,060 | 5 / 9,120 | 4 / 4,336 | 6 / 10,276 |
-| Godot 4.7.2 | 8 | 105,938 / 24 | 91,696 | 5 / 9,360 | 8 / 8,672 | 6 / 10,516 |
-| Godot 4.3 | 2 | 47,525 / 18 | 84,742 | 4 / 8,340 | 2 / 2,480 | 5 / 9,624 |
-| Godot 4.3 | 4 | 70,509 / 20 | 87,060 | 4 / 8,476 | 4 / 4,824 | 5 / 9,760 |
-| Godot 4.3 | 8 | 116,477 / 24 | 91,696 | 4 / 8,748 | 8 / 9,512 | 5 / 10,032 |
+| Godot 4.7.2 | 2 | 43,802 / 18 | 84,742 | 5 / 9,032 | 2 / 2,168 | 6 / 10,188 |
+| Godot 4.7.2 | 4 | 64,538 / 20 | 87,060 | 5 / 9,152 | 4 / 4,336 | 6 / 10,308 |
+| Godot 4.7.2 | 8 | 105,938 / 24 | 91,696 | 5 / 9,392 | 8 / 8,672 | 6 / 10,548 |
+| Godot 4.3 | 2 | 47,525 / 18 | 84,742 | 4 / 8,372 | 2 / 2,480 | 5 / 9,656 |
+| Godot 4.3 | 4 | 70,509 / 20 | 87,060 | 4 / 8,508 | 4 / 4,824 | 5 / 9,792 |
+| Godot 4.3 | 8 | 116,477 / 24 | 91,696 | 4 / 8,780 | 8 / 9,512 | 5 / 10,064 |
 
 Reuse callbacks allocated zero script objects on both engines. Godot 4.3
 reported 144–336 live bytes at the callback boundary from temporary packed
 buffers; Godot 4.7.2 reported zero. Owned callbacks retained one input result
 per player and 2,168–9,512 bytes, which is the client-visible cost of
 `FrameInputs.read()`. The rollback path adds a `LOAD` callback and measured
-9,336–9,696 library bytes on Godot 4.7.2 and 9,848–10,256 on Godot 4.3 for
+9,368–9,728 library bytes on Godot 4.7.2 and 9,880–10,288 on Godot 4.3 for
 `step`, with the same zero-object reuse client boundary. These values separate
 client simulation and library calls from the process baseline; network
 transport allocations belong to the live transport workloads reported
 elsewhere, not to these local-session paths.
 
-The long-run rows below are from two fresh-session repeats on each pinned
-engine. Every row advanced 8,192 frames with 155 stalls and 1,024 rollbacks.
-All rows ended with the same live bytes and object count as their first frame
-sample, and every checksum matched on both engines. The observed intermediate
-spread was 1,580 bytes below the frame sample and zero objects above or below
-the stable object count.
+The long-run rows below are two fresh-session repeats on each pinned engine.
+Every row advanced 8,192 frames with 155 stalls and 1,024 rollbacks. All rows
+ended with the same live bytes and object count as their first frame sample,
+and every checksum matched on both engines. Intermediate samples dipped by
+1,380 bytes on Godot 4.7.2 and 1,580 bytes on Godot 4.3, and by one object
+below the stable first/last object count.
 
 | Engine | Players | Checksum | Queue wraps | First = last live bytes | Intermediate min-bytes spread | First = last objects |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Godot 4.7.2 | 2 | `7234891169802284745` | 64 | 37,865,503–37,867,655 | 1,580 B | 1,563 |
-| Godot 4.7.2 | 4 | `7108489827279775362` | 64 | 37,899,231–37,901,199 | 1,580 B | 1,565 |
-| Godot 4.7.2 | 8 | `7812114716214249382` | 64 | 37,962,127–37,964,071 | 1,580 B | 1,569 |
-| Godot 4.3 | 2 | `7234891169802284745` | 64 | 29,960,278–29,962,302 | 1,580 B | 1,431 |
-| Godot 4.3 | 4 | `7108489827279775362` | 64 | 29,991,742–29,993,718 | 1,580 B | 1,433 |
-| Godot 4.3 | 8 | `7812114716214249382` | 64 | 30,050,430–30,052,342 | 1,580 B | 1,437 |
+| Godot 4.7.2 | 2 | `7234891169802284745` | 64 | 37,862,947–37,865,099 | 1,380 B | 1,563 |
+| Godot 4.7.2 | 4 | `7108489827279775362` | 64 | 37,896,675–37,898,643 | 1,380 B | 1,565 |
+| Godot 4.7.2 | 8 | `7812114716214249382` | 64 | 37,959,571–37,961,515 | 1,380 B | 1,569 |
+| Godot 4.3 | 2 | `7234891169802284745` | 64 | 29,958,142–29,960,166 | 1,580 B | 1,431 |
+| Godot 4.3 | 4 | `7108489827279775362` | 64 | 29,989,606–29,991,582 | 1,580 B | 1,433 |
+| Godot 4.3 | 8 | `7812114716214249382` | 64 | 30,048,294–30,050,206 | 1,580 B | 1,437 |
 
 The existing shared-host timing budget remains unchanged: investigate a steady
 p50 above twice the measured median on the same hardware, and do not turn

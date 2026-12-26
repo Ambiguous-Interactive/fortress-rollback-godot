@@ -117,7 +117,7 @@ class MeterGame:
 	var saved: Driver.SaveResult
 	var meter: AllocationMeter
 	var owned_read: bool = false
-	var reads: Array = []
+	var reads: Array[Types.InputResult] = []
 
 
 	func _init(players: int = 2, use_owned_read: bool = false) -> void:
@@ -167,7 +167,8 @@ class MeterGame:
 		if meter != null:
 			meter.callback_end()
 		if owned_read:
-			reads.fill(null)
+			for index: int in range(reads.size()):
+				reads[index] = null
 		return true
 
 

@@ -71,7 +71,8 @@ current published baseline is host-specific and was measured on 2026-12-26:
 hot-path JSON receipts under `.cache/reference/results/`. The qualification
 matrix and nightly `models` job both run the onboarding smoke and hot-path
 scorecard on the two pinned engines. Any measured optimization updates the
-report, this table and issue #43 with the same canonical checksums.
+report, this table and the owning performance issue with the same canonical
+checksums.
 
 The same receipts report p95 us (the shared-host slowest sample of each 15
 sample workload; p99 equals p95 with 15 samples):
