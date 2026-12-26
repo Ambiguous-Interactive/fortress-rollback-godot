@@ -47,7 +47,7 @@ class PackageBuilderTests(unittest.TestCase):
                     self.assertEqual(archive.extractfile(member).read(), frozen[member.name])
                 installed = root / 'clean-install'
                 archive.extractall(installed, filter='data')
-            self.assertEqual(sorted(str(path.relative_to(installed)) for path in installed.rglob('*') if path.is_file()), sorted(frozen))
+            self.assertEqual(sorted(path.relative_to(installed).as_posix() for path in installed.rglob('*') if path.is_file()), sorted(frozen))
             script = addon / 'core/config.gd'
             script.write_text('extends RefCounted\nvar changed: int = 1\n', encoding='utf-8', newline='\n')
             build_archive(root, second)
