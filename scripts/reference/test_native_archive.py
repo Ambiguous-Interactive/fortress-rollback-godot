@@ -257,7 +257,9 @@ class NativeArchiveTests(unittest.TestCase):
             "; leading comment\n" + manifest.replace(
                 'entry_symbol = "gdext_rust_init"', 'entry_symbol   =   "gdext_rust_init"  ; inline comment'),
             manifest.replace("\n", "\r\n"),
+            manifest.replace("\n", "\r"),
             manifest.replace('entry_symbol = "gdext_rust_init"', '\tentry_symbol\t=\t"gdext_rust_init"\t'),
+            manifest.replace('entry_symbol = "gdext_rust_init"', '\x0bentry_symbol\x0c=\x0b"gdext_rust_init"\x0c'),
         )
         for variant in variants:
             with self.subTest(variant=variant[:20]):
@@ -325,18 +327,6 @@ class NativeArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not readable"):
             validate_archive(self.archive, root=ROOT, target="web")
 
-    def test_trailing_bytes_and_zip64_metadata_fail(self):
-        write_archive(self.archive, native_members(ROOT))
-        original = self.archive.read_bytes()
-        self.archive.write_bytes(original + b"\x00")
-        with self.assertRaisesRegex(ValueError, "no valid end of central directory"):
-            validate_archive(self.archive, root=ROOT, target="web")
-        eocd = original.rfind(b"PK\x05\x06")
-        locator = b"PK\x06\x07" + (0).to_bytes(8, "little") + (1).to_bytes(4, "little") + (0).to_bytes(4, "little")
-        self.archive.write_bytes(original[:eocd] + locator + original[eocd:])
-        with self.assertRaisesRegex(ValueError, "ZIP64"):
-            validate_archive(self.archive, root=ROOT, target="web")
-
     def test_local_unicode_path_extra_field_fails(self):
         members = native_members(ROOT, "linux")
         raw_name = b"addons/fortress_native/libfortress_gdextension_experiment.so"
@@ -369,17 +359,13 @@ class NativeArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "forbidden extra field"):
             validate_archive(self.archive, root=ROOT, target="linux")
 
-    def test_corrupt_lzma_member_fails_as_value_error(self):
-        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_LZMA) as archive:
-            archive.writestr("addons/fortress_native/NOTICE.txt", b"hello world" * 10)
-        data = bytearray(self.archive.read_bytes())
-        offset = data.index(b"PK\x03\x04")
-        name_length = int.from_bytes(data[offset + 26:offset + 28], "little")
-        extra_length = int.from_bytes(data[offset + 28:offset + 30], "little")
-        data[offset + 30 + name_length + extra_length + 4] ^= 0xFF
-        self.archive.write_bytes(bytes(data))
-        with self.assertRaisesRegex(ValueError, "not readable|not a valid ZIP"):
-            validate_archive(self.archive, root=ROOT, target="web")
+    def test_unsupported_compression_fails(self):
+        for compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(compression=compression):
+                with zipfile.ZipFile(self.archive, "w", compression) as archive:
+                    archive.writestr("addons/fortress_native/NOTICE.txt", b"hello world" * 10)
+                with self.assertRaisesRegex(ValueError, "unsupported compression"):
+                    validate_archive(self.archive, root=ROOT, target="web")
 
     def test_directory_declared_size_lie_fails(self):
         with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -528,9 +514,6 @@ class NativeArchiveTests(unittest.TestCase):
         with mock.patch.object(native_archive, "MAX_ARCHIVE_BYTES", 10):
             with self.assertRaisesRegex(ValueError, "archive size limit"):
                 self.validate(members)
-        with mock.patch.object(native_archive, "MAX_CENTRAL_DIRECTORY_BYTES", 10):
-            with self.assertRaisesRegex(ValueError, "central directory exceeds the size limit"):
-                self.validate(members)
         with mock.patch.object(native_archive, "MAX_NAME_BYTES", 10):
             with self.assertRaisesRegex(ValueError, "name exceeds the size limit"):
                 self.validate(members)
@@ -551,6 +534,8 @@ class GodotManifestTests(unittest.TestCase):
             manifest,
             "; comment\n" + manifest.replace('entry_symbol = "gdext_rust_init"', 'entry_symbol = "gdext_rust_init" ; inline'),
             manifest.replace("\n", "\r\n"),
+            manifest.replace("\n", "\r"),
+            manifest.replace('entry_symbol = "gdext_rust_init"', '\x0bentry_symbol\x0c=\x0b"gdext_rust_init"\x0c'),
         )
         probe = """extends SceneTree
 func _initialize() -> void:
