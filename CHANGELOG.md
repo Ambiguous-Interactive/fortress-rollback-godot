@@ -56,6 +56,8 @@
 
 - Accept standard Mach-O version-min platform load commands used by real x86-64 macOS and ARM64 iOS native libraries during prebuilt addon validation. [Native setup](experiments/gdextension/README.md)
 
+- Reject symlinked or junction project roots before native package writes, and require Mach-O/Wasm entry symbols to resolve to executable defined code. [Native setup](experiments/gdextension/README.md)
+
 - Keep runtime addon files and generated extension manifests LF on every platform so candidate archives match the validated source bytes. [Addon packaging](docs/package.md)
 
 - Fix prebuilt native addon packaging to reject leaked development files, missing or stale attribution, missing libraries and unsafe entries, and to write reproducible archives. [Native setup](experiments/gdextension/README.md)

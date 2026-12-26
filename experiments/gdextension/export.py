@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 import mobile
-from native_archive import _check_symlink_components, extract_files, validate_archive
+from native_archive import LIBRARIES, _check_symlink_components, _is_link, extract_files, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -57,41 +57,52 @@ def _write_archive(archive_path, files) -> None:
 
 def install_package(project, archive_path, target):
     project = Path(project)
-    if project.is_symlink() or not project.is_dir():
+    if _is_link(project) or not project.is_dir():
         raise ValueError("native package project must be a non-symlink directory")
     addon = project / "addons/fortress_native"
     manifest = addon / "fortress.template"
     native = CACHE / "target/gdextension"
     libraries = {f"{HOST}.{ARCH}": native / "release" / LIB}
+    expected_tags = {f"{HOST}.{ARCH}"}
     if target == "macos":
-        fat = project.parent / LIB
-        subprocess.run(["lipo", "-create", native / "release" / LIB,
-                        native / f"{MACOS_CROSS_TARGET}/release/{LIB}", "-output", fat], check=True, timeout=30)
-        libraries = {"macos": fat}
+        libraries = {}
+        expected_tags = {"macos"}
     if target == "windows" and HOST != "windows":
         libraries["windows.x86_64"] = native / f"x86_64-pc-windows-gnu/release/{STEM}.dll"
+        expected_tags.add("windows.x86_64")
     if target == "web":
-        libraries["web.wasm32"] = native / f"wasm32-unknown-emscripten/release/{STEM}.wasm"
+        libraries["web.wasm32"] = native / "wasm32-unknown-emscripten/release" / f"{STEM}.wasm"
+        expected_tags.add("web.wasm32")
     if target in ("ios", "android"):
-        libraries.update(mobile.libraries(target, native, project.parent, STEM))
+        expected_tags.update({"ios"} if target == "ios" else {"android.arm64", "android.x86_64"})
     destinations = [addon / "Fortress-LICENSE-MIT.txt", manifest, addon / "fortress.gdextension"]
-    for tag, source in libraries.items():
-        folder = addon / tag if target == "android" and tag.startswith("android.") else addon
-        destinations.append(folder / source.name)
+    for tag in expected_tags:
+        relative = LIBRARIES[tag]
+        name = Path(relative).name
+        destinations.append(addon / tag / name if target == "android" and tag.startswith("android.") else addon / name)
     for destination in destinations:
         _check_symlink_components(project, destination.relative_to(project))
-    shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
-    entries = []
-    for tag, source in libraries.items():
-        folder = addon / tag if target == "android" and tag.startswith("android.") else addon
-        folder.mkdir(exist_ok=True)
-        if source.is_dir():
-            shutil.copytree(source, folder / source.name)
-        else:
-            shutil.copy(source, folder)
-        resource = (folder / source.name).relative_to(project).as_posix()
-        entries.append(f'{tag} = "res://{resource}"')
-    (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n", newline="\n")
+    with tempfile.TemporaryDirectory(prefix=".fortress-package-", dir=project.parent) as temporary:
+        staging = Path(temporary)
+        if target == "macos":
+            fat = staging / LIB
+            subprocess.run(["lipo", "-create", native / "release" / LIB,
+                            native / f"{MACOS_CROSS_TARGET}/release/{LIB}", "-output", fat], check=True, timeout=30)
+            libraries = {"macos": fat}
+        if target in ("ios", "android"):
+            libraries.update(mobile.libraries(target, native, staging, STEM))
+        shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
+        entries = []
+        for tag, source in libraries.items():
+            folder = addon / tag if target == "android" and tag.startswith("android.") else addon
+            folder.mkdir(exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, folder / source.name)
+            else:
+                shutil.copy(source, folder)
+            resource = (folder / source.name).relative_to(project).as_posix()
+            entries.append(f'{tag} = "res://{resource}"')
+        (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n", newline="\n")
     manifest.unlink()
     files = dict(runtime_snapshot(ROOT))
     for file in sorted(addon.rglob("*")):
