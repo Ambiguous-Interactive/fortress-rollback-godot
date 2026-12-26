@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import plistlib
 import re
 import shutil
 import stat
@@ -58,6 +59,8 @@ MACHO_FAT_FORMATS = {
     b"\xca\xfe\xba\xbf": ("big", 32, True),
     b"\xbf\xba\xfe\xca": ("little", 32, True),
 }
+MACHO_PLATFORMS = {"macos": 1, "ios": 2, "ios-simulator": 7}
+IOS_DYLIB = "libfortress_gdextension_experiment.dylib"
 MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
 MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)[ \t\x0b\x0c]*=[ \t\x0b\x0c]*"([^"\\]*)"[ \t\x0b\x0c]*(?:;.*)?$')
 
@@ -150,18 +153,46 @@ def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
         raise ValueError(f"native archive library architecture differs: {tag}")
 
 
-def _macho_thin_architecture(header: bytes, tag: str) -> str:
-    if len(header) < 32 or header[:4] != MACHO_THIN_MAGIC or int.from_bytes(header[12:16], "little") != 6:
+def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[str, int]:
+    if (
+        end - start < 32
+        or data[start:start + 4] != MACHO_THIN_MAGIC
+        or int.from_bytes(data[start + 12:start + 16], "little") != 6
+    ):
         raise ValueError(f"native archive library format differs: {tag}")
-    architecture = MACHO_CPU_TYPES.get(int.from_bytes(header[4:8], "little"))
+    architecture = MACHO_CPU_TYPES.get(int.from_bytes(data[start + 4:start + 8], "little"))
     if architecture is None:
         raise ValueError(f"native archive library format differs: {tag}")
-    return architecture
+    command_count = int.from_bytes(data[start + 16:start + 20], "little")
+    command_bytes = int.from_bytes(data[start + 20:start + 24], "little")
+    commands_end = start + 32 + command_bytes
+    if commands_end > end:
+        raise ValueError(f"native archive library format differs: {tag}")
+    offset = start + 32
+    platforms: list[int] = []
+    for _ in range(command_count):
+        if offset + 8 > commands_end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        command = int.from_bytes(data[offset:offset + 4], "little")
+        size = int.from_bytes(data[offset + 4:offset + 8], "little")
+        if size < 8 or offset + size > commands_end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        if command == 0x32:
+            if size < 24:
+                raise ValueError(f"native archive library format differs: {tag}")
+            platforms.append(int.from_bytes(data[offset + 8:offset + 12], "little"))
+        offset += size
+    if offset != commands_end or len(platforms) != 1:
+        raise ValueError(f"native archive library format differs: {tag}")
+    return architecture, platforms[0]
 
 
-def _macho_architectures(data: bytes, tag: str) -> set[str]:
+def _macho_architectures(data: bytes, tag: str, expected_platform: int) -> set[str]:
     if data[:4] == MACHO_THIN_MAGIC:
-        return {_macho_thin_architecture(data[:32], tag)}
+        architecture, platform = _macho_thin_metadata(data, 0, len(data), tag)
+        if platform != expected_platform:
+            raise ValueError(f"native archive library platform differs: {tag}")
+        return {architecture}
     fat = MACHO_FAT_FORMATS.get(data[:4])
     if fat is None or len(data) < 8:
         raise ValueError(f"native archive library format differs: {tag}")
@@ -183,14 +214,17 @@ def _macho_architectures(data: bytes, tag: str) -> set[str]:
             size = int.from_bytes(data[start + 12:start + 16], order)
         if size < 32 or offset + size > len(data):
             raise ValueError(f"native archive library format differs: {tag}")
-        if _macho_thin_architecture(data[offset:offset + 32], tag) != architecture:
+        slice_architecture, platform = _macho_thin_metadata(data, offset, offset + size, tag)
+        if slice_architecture != architecture:
             raise ValueError(f"native archive library architecture differs: {tag}")
+        if platform != expected_platform:
+            raise ValueError(f"native archive library platform differs: {tag}")
         architectures.add(architecture)
     return architectures
 
 
-def _validate_macho_library(data: bytes, tag: str, expected: set[str], *, exact: bool) -> None:
-    architectures = _macho_architectures(data, tag)
+def _validate_macho_library(data: bytes, tag: str, expected: set[str], *, exact: bool, platform: int) -> None:
+    architectures = _macho_architectures(data, tag, platform)
     matched = architectures == expected if exact else expected.issubset(architectures)
     if not matched:
         raise ValueError(f"native archive library architecture differs: {tag}")
@@ -202,14 +236,55 @@ def _validate_library_content(tag: str, data: bytes) -> None:
     elif tag in ("windows.arm64", "windows.x86_64"):
         _validate_pe_library(data, tag, tag.rsplit(".", 1)[1])
     elif tag == "macos":
-        _validate_macho_library(data, tag, {"arm64", "x86_64"}, exact=True)
+        _validate_macho_library(data, tag, {"arm64", "x86_64"}, exact=True, platform=MACHO_PLATFORMS["macos"])
     elif tag in ("macos.arm64", "macos.x86_64"):
-        _validate_macho_library(data, tag, {tag.rsplit(".", 1)[1]}, exact=False)
+        _validate_macho_library(data, tag, {tag.rsplit(".", 1)[1]}, exact=False, platform=MACHO_PLATFORMS["macos"])
     elif tag == "web.wasm32":
         if len(data) < 8 or data[:4] != b"\x00asm" or int.from_bytes(data[4:8], "little") != 1:
             raise ValueError(f"native archive library format differs: {tag}")
     else:
         raise ValueError(f"unsupported native library tag: {tag}")
+
+
+def _validate_xcframework_plist(data: bytes, tag: str) -> None:
+    try:
+        plist = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError) as error:
+        raise ValueError(f"native archive xcframework Info.plist is not readable: {tag}") from error
+    if (
+        not isinstance(plist, dict)
+        or plist.get("CFBundlePackageType") != "XFWK"
+        or plist.get("XCFrameworkFormatVersion") != "1.0"
+    ):
+        raise ValueError(f"native archive xcframework Info.plist format differs: {tag}")
+    libraries = plist.get("AvailableLibraries")
+    if not isinstance(libraries, list):
+        raise ValueError(f"native archive xcframework Info.plist metadata differs: {tag}")
+    entries: dict[str, dict] = {}
+    for entry in libraries:
+        if not isinstance(entry, dict):
+            raise ValueError(f"native archive xcframework Info.plist metadata differs: {tag}")
+        identifier = entry.get("LibraryIdentifier")
+        if not isinstance(identifier, str) or identifier in entries:
+            raise ValueError(f"native archive xcframework Info.plist metadata differs: {tag}")
+        entries[identifier] = entry
+    expected = {"ios-arm64": False, "ios-arm64-simulator": True}
+    if set(entries) != set(expected):
+        raise ValueError(f"native archive xcframework Info.plist metadata differs: {tag}")
+    for identifier, simulator in expected.items():
+        entry = entries[identifier]
+        if entry.get("SupportedPlatform") != "ios":
+            raise ValueError(f"native archive xcframework Info.plist platform differs: {tag}")
+        variant = entry.get("SupportedPlatformVariant")
+        if simulator:
+            if variant != "simulator":
+                raise ValueError(f"native archive xcframework Info.plist platform differs: {tag}")
+        elif variant not in (None, ""):
+            raise ValueError(f"native archive xcframework Info.plist platform differs: {tag}")
+        if entry.get("SupportedArchitectures") != ["arm64"]:
+            raise ValueError(f"native archive xcframework Info.plist architecture differs: {tag}")
+        if entry.get("LibraryPath") != IOS_DYLIB:
+            raise ValueError(f"native archive xcframework Info.plist metadata differs: {tag}")
 
 
 def _local_header(stream, info: zipfile.ZipInfo) -> int:
@@ -485,6 +560,7 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
     referenced_files: set[str] = set()
     referenced_directories: set[str] = set()
     library_contents: list[tuple[str, bytes]] = []
+    ios_libraries: list[tuple[bytes, int]] = []
     for tag, resource in sorted(libraries.items()):
         expected = LIBRARIES.get(tag)
         if expected is None:
@@ -504,8 +580,12 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
                     raise ValueError(f"native archive missing library: {expected_file}")
                 if not native[expected_file]:
                     raise ValueError(f"native archive has empty library: {expected_file}")
+            _validate_xcframework_plist(native[f"{relative}/Info.plist"], tag)
+            for expected_file in expected_files:
                 if expected_file.endswith(".dylib"):
-                    library_contents.append((tag, native[expected_file]))
+                    suffix = expected_file.removeprefix(relative + "/")
+                    platform = MACHO_PLATFORMS["ios-simulator"] if suffix.startswith("ios-arm64-simulator/") else MACHO_PLATFORMS["ios"]
+                    ios_libraries.append((native[expected_file], platform))
             for name in native:
                 if name.startswith(relative + "/") and name not in expected_files:
                     raise ValueError(f"unsupported native addon file: {name}")
@@ -522,10 +602,9 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
             raise ValueError("native archive target validation requires an architecture")
         _validate_target_libraries(target, set(libraries), architecture)
     for tag, data in library_contents:
-        if tag == "ios":
-            _validate_macho_library(data, tag, {"arm64"}, exact=True)
-        else:
-            _validate_library_content(tag, data)
+        _validate_library_content(tag, data)
+    for data, platform in ios_libraries:
+        _validate_macho_library(data, "ios", {"arm64"}, exact=True, platform=platform)
     for relative in sorted(native):
         if relative in NATIVE_FILES or relative in referenced_files:
             continue

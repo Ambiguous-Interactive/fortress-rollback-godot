@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import stat
 import struct
@@ -44,17 +45,22 @@ def pe_library(architecture):
     return bytes(data)
 
 
-def macho_thin(architecture):
-    data = bytearray(32)
+def macho_thin(architecture, platform=1):
+    data = bytearray(56)
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
     data[4:8] = cpu.to_bytes(4, "little")
     data[12:16] = (6).to_bytes(4, "little")
+    data[16:20] = (1).to_bytes(4, "little")
+    data[20:24] = (24).to_bytes(4, "little")
+    data[32:36] = (0x32).to_bytes(4, "little")
+    data[36:40] = (24).to_bytes(4, "little")
+    data[40:44] = platform.to_bytes(4, "little")
     return bytes(data)
 
 
-def macho_fat(architectures):
-    slices = [(architecture, macho_thin(architecture)) for architecture in architectures]
+def macho_fat(architectures, platform=1):
+    slices = [(architecture, macho_thin(architecture, platform)) for architecture in architectures]
     entries = bytearray()
     payload = bytearray()
     offset = 8 + 20 * len(slices)
@@ -81,10 +87,36 @@ def library_bytes(tag):
     raise ValueError(tag)
 
 
+def ios_plist(libraries=None, package_type="XFWK", format_version="1.0"):
+    if libraries is None:
+        libraries = [
+            {
+                "LibraryIdentifier": "ios-arm64",
+                "LibraryPath": native_archive.IOS_DYLIB,
+                "SupportedArchitectures": ["arm64"],
+                "SupportedPlatform": "ios",
+            },
+            {
+                "LibraryIdentifier": "ios-arm64-simulator",
+                "LibraryPath": native_archive.IOS_DYLIB,
+                "SupportedArchitectures": ["arm64"],
+                "SupportedPlatform": "ios",
+                "SupportedPlatformVariant": "simulator",
+            },
+        ]
+    return plistlib.dumps({
+        "AvailableLibraries": libraries,
+        "CFBundlePackageType": package_type,
+        "XCFrameworkFormatVersion": format_version,
+    }, fmt=plistlib.FMT_XML)
+
+
 def ios_library_bytes(relative):
     if relative == "Info.plist":
-        return b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"></plist>'
-    return macho_thin("arm64")
+        return ios_plist()
+    if relative.startswith("ios-arm64-simulator/"):
+        return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios-simulator"])
+    return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios"])
 
 
 def native_members(root=ROOT, target="web", architecture=ARCH):
@@ -183,10 +215,16 @@ class NativeArchiveTests(unittest.TestCase):
              wasm, b"not-wasm", "format differs"),
             ("macos-thin", native_members(ROOT, "macos"), "macos", ARCH,
              macos, macho_thin("arm64"), "architecture differs"),
+            ("macos-platform", native_members(ROOT, "macos"), "macos", ARCH,
+             macos, macho_fat(("arm64", "x86_64"), platform=7), "platform differs"),
             ("macos-junk", native_members(ROOT, "macos"), "macos", ARCH,
              macos, b"not-macho", "format differs"),
-            ("ios-simulator", native_members(ROOT, "ios"), "ios", ARCH,
-             ios_simulator, macho_thin("x86_64"), "architecture differs"),
+            ("ios-simulator-arch", native_members(ROOT, "ios"), "ios", ARCH,
+             ios_simulator, macho_thin("x86_64", platform=7), "architecture differs"),
+            ("ios-device-as-simulator", native_members(ROOT, "ios"), "ios", ARCH,
+             ios_simulator, macho_thin("arm64", platform=2), "platform differs"),
+            ("ios-simulator-as-device", native_members(ROOT, "ios"), "ios", ARCH,
+             f"{ios_root}/ios-arm64/libfortress_gdextension_experiment.dylib", macho_thin("arm64", platform=7), "platform differs"),
             ("android-arm64", native_members(ROOT, "android"), "android", ARCH,
              android_arm64, library_bytes("android.x86_64"), "architecture differs"),
         )
@@ -195,6 +233,51 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target, architecture)
+
+    def test_xcframework_plist_metadata_is_validated(self):
+        plist_path = "addons/fortress_native/fortress_gdextension_experiment.xcframework/Info.plist"
+
+        def entries():
+            return [
+                {
+                    "LibraryIdentifier": "ios-arm64",
+                    "LibraryPath": native_archive.IOS_DYLIB,
+                    "SupportedArchitectures": ["arm64"],
+                    "SupportedPlatform": "ios",
+                },
+                {
+                    "LibraryIdentifier": "ios-arm64-simulator",
+                    "LibraryPath": native_archive.IOS_DYLIB,
+                    "SupportedArchitectures": ["arm64"],
+                    "SupportedPlatform": "ios",
+                    "SupportedPlatformVariant": "simulator",
+                },
+            ]
+
+        libraries = entries()
+        libraries[0]["SupportedPlatform"] = "macos"
+        wrong_variant = entries()
+        del wrong_variant[1]["SupportedPlatformVariant"]
+        wrong_architecture = entries()
+        wrong_architecture[0]["SupportedArchitectures"] = ["x86_64"]
+        wrong_path = entries()
+        wrong_path[1]["LibraryPath"] = "other.dylib"
+        cases = (
+            ("unreadable", b"not a plist", "Info.plist is not readable"),
+            ("package", ios_plist(package_type="OTHER"), "Info.plist format differs"),
+            ("version", ios_plist(format_version="2.0"), "Info.plist format differs"),
+            ("platform", ios_plist(libraries), "Info.plist platform differs"),
+            ("variant", ios_plist(wrong_variant), "Info.plist platform differs"),
+            ("architecture", ios_plist(wrong_architecture), "Info.plist architecture differs"),
+            ("path", ios_plist(wrong_path), "Info.plist metadata differs"),
+            ("missing", ios_plist(entries()[:1]), "Info.plist metadata differs"),
+        )
+        for name, data, message in cases:
+            with self.subTest(case=name):
+                members = native_members(ROOT, "ios")
+                members[plist_path] = data
+                with self.assertRaisesRegex(ValueError, message):
+                    self.validate(members, "ios")
 
     def test_normal_directory_entries_pass(self):
         members = native_members(ROOT)
