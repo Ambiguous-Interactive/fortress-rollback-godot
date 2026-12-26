@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from export import ARCH, CACHE, HERE, HOST, MACOS_CROSS_TARGET, ROOT, SCRATCH, editor_archive, prepared_editor
+from native_archive import validate_archive
 from verify_source import build_verified, verify_source
 
 sys.path.insert(0, str(ROOT / "scripts/reference"))
@@ -40,6 +41,7 @@ def editor(data, version):
 
 
 def qualify_driver(binary, addon):
+    validate_archive(addon, root=ROOT, target="linux")
     with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
         project = Path(directory)
         shutil.copytree(ROOT / "examples/offline", project / "examples/offline")

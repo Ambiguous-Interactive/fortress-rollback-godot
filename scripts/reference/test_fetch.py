@@ -20,6 +20,7 @@ import godot_smoke as godot_runner
 from browser import local_stun as stun_fixture
 import native_online_probe as native_online_runner
 from package_addon import snapshot as runtime_snapshot
+from test_native_archive import native_members
 
 from fetch import MANIFEST, fetch, load_manifest, sources
 from run import semantic
@@ -306,27 +307,46 @@ class ReferenceContracts(unittest.TestCase):
 
     def test_native_online_installs_complete_addon_from_archive(self):
         # Value: protects=Web export installs the distributed runtime; fails_when=checkout masks an incomplete archive; why_new=previous staging copied scripts; seam=archive
-        extension = {'addons/fortress_native/fortress.gdextension': b'manifest',
-                     'addons/fortress_native/fortress.wasm': b'binary'}
         runtime = runtime_snapshot(native_online_runner.ROOT)
         script = 'addons/fortress_rollback/core/native_driver.gd'
-        for fault in ('none', 'binary-only', 'missing-script', 'changed-script', 'extra-file', 'extra-directory'):
+        faults = (
+            ('none', None),
+            ('binary-only', 'native archive runtime differs'),
+            ('missing-script', 'native archive runtime differs'),
+            ('changed-script', 'native archive runtime differs'),
+            ('extra-file', 'native archive runtime differs'),
+            ('extra-directory', 'native archive runtime differs'),
+            ('leaked-source', 'unsupported native addon file'),
+            ('missing-notice', 'missing required file: NOTICE.txt'),
+            ('stale-notice', 'does not name the pinned Fortress revision'),
+            ('missing-library', 'missing library'),
+        )
+        for fault, message in faults:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 project = root / 'project'
                 project.mkdir()
                 addon = root / 'addon.zip'
-                members = extension.copy()
-                if fault != 'binary-only':
-                    members.update(runtime)
-                if fault == 'missing-script':
+                members = native_members(native_online_runner.ROOT, 'web')
+                if fault == 'binary-only':
+                    members = {name: data for name, data in members.items() if not name.startswith('addons/fortress_rollback/')}
+                elif fault == 'missing-script':
                     del members[script]
-                if fault == 'changed-script':
+                elif fault == 'changed-script':
                     members[script] = b'changed'
-                if fault == 'extra-file':
+                elif fault == 'extra-file':
                     members['addons/fortress_rollback/dev.gd'] = b'development only'
-                if fault == 'extra-directory':
+                elif fault == 'extra-directory':
                     members['addons/fortress_rollback/dev-only/'] = b''
+                elif fault == 'leaked-source':
+                    members['addons/fortress_native/src/extension.rs'] = b'fn main() {}'
+                elif fault == 'missing-notice':
+                    del members['addons/fortress_native/NOTICE.txt']
+                elif fault == 'stale-notice':
+                    members['addons/fortress_native/NOTICE.txt'] = members['addons/fortress_native/NOTICE.txt'].replace(
+                        b'25e8020d1a5fd40c4f16b37f97b5ec5329a8566d', b'0' * 40)
+                elif fault == 'missing-library':
+                    del members['addons/fortress_native/fortress_gdextension_experiment.wasm']
                 with zipfile.ZipFile(addon, 'w') as archive:
                     for name, data in members.items():
                         archive.writestr(name, data)
@@ -336,7 +356,7 @@ class ReferenceContracts(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'native addon directories must be absent'):
                         native_online_runner.install_addon(project, addon)
                 else:
-                    with self.assertRaisesRegex(ValueError, 'native archive runtime differs'):
+                    with self.assertRaisesRegex(ValueError, message):
                         native_online_runner.install_addon(project, addon)
                     self.assertFalse((project / 'addons').exists())
 
@@ -493,7 +513,8 @@ with socket.create_server(address) as server, socket.socket(type=socket.SOCK_DGR
             root = Path(folder)
             for pattern in ('scripts/package_addon.py', 'scripts/host_capacity.py', 'scripts/git_test_environment.py',
                             'scripts/reference/*.py', 'scripts/reference/browser/*.py', 'scripts/oracle/*.py',
-                            'addons/fortress_rollback/protocol/*.gd', 'docs/reference/pins.json'):
+                            'experiments/gdextension/*.py', 'addons/fortress_rollback/protocol/*.gd',
+                            'docs/reference/pins.json', 'docs/reference/licenses/fortress-LICENSE-MIT'):
                 for source in repository.glob(pattern):
                     (root / source.relative_to(repository)).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(source, root / source.relative_to(repository))

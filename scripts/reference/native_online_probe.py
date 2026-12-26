@@ -25,7 +25,9 @@ from signalfish_probe import file_identity, inventory
 
 sys.path.insert(0, str(ROOT / 'scripts'))
 import host_capacity  # noqa: E402
-from package_addon import ADDON, snapshot as runtime_snapshot  # noqa: E402
+from package_addon import ADDON  # noqa: E402
+sys.path.insert(0, str(ROOT / 'experiments/gdextension'))
+from native_archive import validate_archive  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts/oracle'))
 from source_wire import REVIEWED_REVISION, wire_version  # noqa: E402
 
@@ -49,25 +51,8 @@ def install_addon(project, archive):
     runtime_folder = PurePosixPath(ADDON.as_posix())
     if any((project / directory).exists() for directory in (addon_folder, runtime_folder)):
         raise ValueError('native addon directories must be absent before installation')
-    runtime = runtime_snapshot(ROOT)
+    validate_archive(archive, root=ROOT, target='web')
     with zipfile.ZipFile(archive) as package:
-        entries = package.infolist()
-        names = [PurePosixPath(entry.filename) for entry in entries]
-        if len(set(names)) != len(names) or any(
-                name.as_posix() != entry.orig_filename.removesuffix('/') or '..' in name.parts or '\\' in entry.filename
-                or not (name.is_relative_to(addon_folder) or name.is_relative_to(runtime_folder))
-                for name, entry in zip(names, entries)):
-            raise ValueError('native archive must contain only distinct addon files')
-        files = {name for name, entry in zip(names, entries) if not entry.is_dir()}
-        installed_runtime = {entry.filename for name, entry in zip(names, entries) if name.is_relative_to(runtime_folder)}
-        if installed_runtime != runtime.keys():
-            raise ValueError(f'native archive runtime differs: missing {sorted(runtime.keys() - installed_runtime)}, '
-                             f'extra {sorted(installed_runtime - runtime.keys())}')
-        for name, data in runtime.items():
-            if package.read(name) != data:
-                raise ValueError(f'native archive runtime differs at {name}')
-        if PurePosixPath(EXTENSION) not in files or not any(name.suffix == '.wasm' and name.is_relative_to(addon_folder) for name in files):
-            raise ValueError('native archive needs a manifest and a Web side module')
         package.extractall(project)
     (project / '.godot').mkdir()
     (project / '.godot/extension_list.cfg').write_text(f'res://{EXTENSION}\n', encoding='utf-8')
