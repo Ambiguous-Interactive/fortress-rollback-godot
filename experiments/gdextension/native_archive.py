@@ -519,7 +519,19 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
                     raise ValueError(f"native archive library format differs: {tag}")
                 if image_base is None:
                     image_base = vmaddr
-                executable_ranges.append((vmaddr, vmaddr + vmsize))
+            sections_start = offset + 72
+            for index in range(sections):
+                section = sections_start + index * 80
+                flags = int.from_bytes(data[section + 64:section + 68], "little")
+                section_type = flags & 0xFF
+                if flags & 0x80000400 and section_type not in (1, 0xC, 0x12):
+                    section_addr = int.from_bytes(data[section + 32:section + 40], "little")
+                    section_size = int.from_bytes(data[section + 40:section + 48], "little")
+                    section_offset = int.from_bytes(data[section + 48:section + 52], "little")
+                    if (section_size == 0 or section_offset + section_size > file_size
+                            or section_addr < vmaddr or section_addr + section_size > vmaddr + vmsize):
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    executable_ranges.append((section_addr, section_addr + section_size))
             section_count += sections
         elif command in (0x22, 0x80000022):
             if size < 48:
