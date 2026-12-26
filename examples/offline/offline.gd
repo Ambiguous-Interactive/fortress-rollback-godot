@@ -225,12 +225,13 @@ func _update_label() -> void:
 	_backend_button.visible = _native_available
 	_backend_button.disabled = busy or not _native_available
 	_backend_button.text = "Backend: Native (B)" if _native_mode else "Backend: GDScript (B)"
+	var backend_help: String = " | B: backend" if _native_available else ""
 	_label.text = (
 		(
 			"Offline rollback sync-test [%s]: %s\nFrame: %d | Rewind distance: %d | Unique pulses: %d\n"
-			+ "Player 1: WASD | Player 2: arrow keys\nR: restart | P: pause | N: step frame | B: backend\n" + "Pulses use snapshotted randomness and delayed events."
+			+ "Player 1: WASD | Player 2: arrow keys\nR: restart | P: pause | N: step frame%s\n" + "Pulses use snapshotted randomness and delayed events."
 		)
-		% ["Native" if _native_mode else "GDScript", status, current.current_frame, 2 if _native_mode else 8, _presentation.pulse_count]
+		% ["Native" if _native_mode else "GDScript", status, current.current_frame, 2 if _native_mode else 8, _presentation.pulse_count, backend_help]
 	)
 
 	_controls.position = Vector2(24, _label.position.y + _label.get_minimum_size().y + 8)

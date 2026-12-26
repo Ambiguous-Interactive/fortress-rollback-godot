@@ -37,6 +37,7 @@ func _backend_control(scene: Node, context: RefCounted) -> void:
 	context.equal(button.text, "Backend: GDScript (B)", "default backend is visible")
 	context.equal(button.visible, scene._native_available, "backend control appears only with an installed native addon")
 	context.equal(button.disabled, not scene._native_available, "backend control follows native availability")
+	context.equal(scene._label.text.contains("B: backend"), scene._native_available, "backend shortcut help follows control availability")
 	context.equal(scene._driver.uses_native_backend(), false, "offline scene defaults to the GDScript backend without a native addon")
 	if scene._native_available:
 		return
