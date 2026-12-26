@@ -228,7 +228,7 @@ class NativeArchiveTests(unittest.TestCase):
                 elif defect == "missing-host":
                     del members[host]
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
-                        'linux.arm64 = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n', "").encode("utf-8")
+                        f'linux.{ARCH} = "res://addons/fortress_native/libfortress_gdextension_experiment.so"\n', "").encode("utf-8")
                 elif defect == "unrelated-tag":
                     members["addons/fortress_native/fortress.gdextension"] = manifest.replace(
                         "[libraries]\n", '[libraries]\nios = "res://addons/fortress_native/fortress_gdextension_experiment.xcframework"\n').encode("utf-8")
@@ -300,6 +300,16 @@ class NativeArchiveTests(unittest.TestCase):
         members = native_members(ROOT, "linux", "arm64")
         with self.assertRaisesRegex(ValueError, "linux library set differs"):
             self.validate(members, "linux", "x86_64")
+
+    def test_web_architecture_mismatch_fails(self):
+        members = native_members(ROOT, "web", "arm64")
+        with self.assertRaisesRegex(ValueError, "web library set differs"):
+            self.validate(members, "web", "x86_64")
+
+    def test_target_requires_architecture(self):
+        write_archive(self.archive, native_members(ROOT, "linux"))
+        with self.assertRaisesRegex(ValueError, "target validation requires an architecture"):
+            validate_archive(self.archive, root=ROOT, target="linux")
 
     def test_unsupported_zip_flags_fail(self):
         write_archive(self.archive, native_members(ROOT))

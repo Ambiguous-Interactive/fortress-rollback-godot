@@ -379,6 +379,8 @@ def validate_archive(archive_path: Path, *, root: Path = ROOT, target: str | Non
                 raise ValueError(f"native archive has empty library: {relative}")
             referenced_files.add(relative)
     if target is not None:
+        if architecture is None:
+            raise ValueError("native archive target validation requires an architecture")
         _validate_target_libraries(target, set(libraries), architecture)
     for relative in sorted(native):
         if relative in NATIVE_FILES or relative in referenced_files:
