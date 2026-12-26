@@ -515,7 +515,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
         offset += size
     if offset != commands_end or len(platforms) != 1 or loadable_segments == 0:
         raise ValueError(f"native archive library format differs: {tag}")
-    target = b"gdext_rust_init"
+    target = b"_gdext_rust_init"
     if exports:
         export_offset, export_size = exports[0]
         if export_offset + export_size > end - start:

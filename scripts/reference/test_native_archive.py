@@ -171,7 +171,7 @@ def macho_export_trie(symbol):
     return prefix + encoded + b"\x02\x00\x00\x00"
 
 
-def macho_thin(architecture, platform=1, symbol=b"gdext_rust_init"):
+def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init"):
     trie = macho_export_trie(symbol)
     header_end = 32 + 24 + 72 + 48
     total = header_end + len(trie)
@@ -202,7 +202,7 @@ def macho_thin(architecture, platform=1, symbol=b"gdext_rust_init"):
     return bytes(data)
 
 
-def macho_fat(architectures, platform=1, symbol=b"gdext_rust_init"):
+def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init"):
     slices = [(architecture, macho_thin(architecture, platform, symbol)) for architecture in architectures]
     entries = bytearray()
     payload = bytearray()
@@ -296,7 +296,7 @@ def ios_plist(libraries=None, package_type="XFWK", format_version="1.0"):
     }, fmt=plistlib.FMT_XML)
 
 
-def ios_library_bytes(relative, *, symbol=b"gdext_rust_init"):
+def ios_library_bytes(relative, *, symbol=b"_gdext_rust_init"):
     if relative == "Info.plist":
         return ios_plist()
     if relative.startswith("ios-arm64-simulator/"):
