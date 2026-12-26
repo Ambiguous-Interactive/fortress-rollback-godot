@@ -49,7 +49,7 @@ class PackageBuilderTests(unittest.TestCase):
                 archive.extractall(installed, filter='data')
             self.assertEqual(sorted(str(path.relative_to(installed)) for path in installed.rglob('*') if path.is_file()), sorted(frozen))
             script = addon / 'core/config.gd'
-            script.write_text('extends RefCounted\nvar changed: int = 1\n', encoding='utf-8')
+            script.write_text('extends RefCounted\nvar changed: int = 1\n', encoding='utf-8', newline='\n')
             build_archive(root, second)
             self.assertNotEqual(first.read_bytes(), second.read_bytes())
 
@@ -74,24 +74,30 @@ class PackageBuilderTests(unittest.TestCase):
                 self.assertFalse((root / 'rejected.tar').exists())
 
     def test_runtime_files_must_be_lf_utf8_without_bom(self):
-        for defect, message in (
-            ('crlf', 'LF line endings'),
-            ('bom', 'has a BOM'),
-            ('not-utf8', 'not UTF-8'),
+        for target, defect, message in (
+            ('core/config.gd.uid', 'crlf', 'LF line endings'),
+            ('core/config.gd', 'crlf', 'LF line endings'),
+            ('core/config.gd', 'bom', 'has a BOM'),
+            ('licenses/fortress-LICENSE-MIT', 'not-utf8', 'not UTF-8'),
+            ('licenses/fortress-LICENSE-MIT', 'crlf', 'LF line endings'),
         ):
-            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as temporary:
+            with self.subTest(path=target, defect=defect), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 addon = fixture(root)
-                target = addon / 'core/config.gd.uid'
+                target_path = addon / target
                 if defect == 'crlf':
-                    target.write_bytes(target.read_bytes().replace(b'\n', b'\r\n'))
+                    target_path.write_bytes(target_path.read_bytes().replace(b'\n', b'\r\n'))
                 elif defect == 'bom':
-                    target.write_bytes(b'\xef\xbb\xbf' + target.read_bytes())
+                    target_path.write_bytes(b'\xef\xbb\xbf' + target_path.read_bytes())
                 else:
-                    target.write_bytes(b'\xff\xfe\n')
+                    target_path.write_bytes(b'\xff\xfe\n')
                 with self.assertRaisesRegex(ValueError, message):
                     build_archive(root, root / 'rejected.tar')
                 self.assertFalse((root / 'rejected.tar').exists())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture(root)
+            build_archive(root, root / 'valid.tar')
 
     def test_rejected_input_preserves_previous_candidate_without_partial_files(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -160,7 +160,7 @@ def pe_library(architecture, *, symbol=b"gdext_rust_init"):
     return bytes(data)
 
 
-def macho_export_trie(symbol):
+def macho_export_trie(symbol, address=0x1000):
     edge = symbol + b"\x00"
     prefix = b"\x00\x01" + edge
     offset = len(prefix) + 1
@@ -168,18 +168,19 @@ def macho_export_trie(symbol):
     while len(prefix) + len(encoded) != offset:
         offset = len(prefix) + len(encoded)
         encoded = wasm_u32(offset)
-    return prefix + encoded + b"\x02\x00\x00\x00"
+    terminal = wasm_u32(0) + wasm_u32(address)
+    return prefix + encoded + wasm_u32(len(terminal)) + terminal + b"\x00"
 
 
-def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=False):
-    trie = macho_export_trie(symbol)
+def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None, trie=None):
+    trie = macho_export_trie(symbol) if trie is None else trie
     commands = []
     if version_min is None:
         commands.append((0x32, 24, platform.to_bytes(4, "little") + b"\x00" * 12))
     else:
         commands.append((version_min, 16, (0x000A0000).to_bytes(4, "little") + (0x00120500).to_bytes(4, "little")))
-    if conflict:
-        commands.append((0x24, 16, (0x000A0000).to_bytes(4, "little") + (0x00120500).to_bytes(4, "little")))
+    if conflict is not None:
+        commands.append((conflict, 16, (0x000A0000).to_bytes(4, "little") + (0x00120500).to_bytes(4, "little")))
     commands.append((0x19, 72, None))
     commands.append((0x80000022, 48, None))
     command_bytes = sum(size for _, size, _ in commands)
@@ -189,6 +190,7 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
     data[4:8] = cpu.to_bytes(4, "little")
+    data[8:12] = native_archive.MACHO_CPU_SUBTYPES[cpu].to_bytes(4, "little")
     data[12:16] = (6).to_bytes(4, "little")
     data[16:20] = len(commands).to_bytes(4, "little")
     data[20:24] = command_bytes.to_bytes(4, "little")
@@ -213,7 +215,28 @@ def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min
     return bytes(data)
 
 
-def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=False):
+def macho_symtab_only(architecture, symbol=b"_gdext_rust_init", *, section=1, value=0x1000):
+    data = bytearray(macho_thin(architecture, symbol=symbol, version_min=0x25))
+    symtab = 32 + 16 + 72
+    data[symtab:symtab + 4] = (0x2).to_bytes(4, "little")
+    data[symtab + 4:symtab + 8] = (48).to_bytes(4, "little")
+    symbol_offset = len(data)
+    data.extend(b"\x00" * 16)
+    string_offset = len(data)
+    strings = b"\x00" + symbol + b"\x00"
+    data.extend(strings)
+    data[symtab + 8:symtab + 12] = symbol_offset.to_bytes(4, "little")
+    data[symtab + 12:symtab + 16] = (1).to_bytes(4, "little")
+    data[symtab + 16:symtab + 20] = string_offset.to_bytes(4, "little")
+    data[symtab + 20:symtab + 24] = len(strings).to_bytes(4, "little")
+    data[symbol_offset:symbol_offset + 4] = (1).to_bytes(4, "little")
+    data[symbol_offset + 4] = 0x0F
+    data[symbol_offset + 5] = section
+    data[symbol_offset + 8:symbol_offset + 16] = value.to_bytes(8, "little")
+    return bytes(data)
+
+
+def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=None):
     if version_min is None or isinstance(version_min, int):
         version_min = (version_min,) * len(architectures)
     slices = [
@@ -225,8 +248,8 @@ def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min
     offset = 8 + 20 * len(slices)
     for architecture, data in slices:
         cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
-        entries += cpu.to_bytes(4, "big") + b"\x00" * 4 + offset.to_bytes(4, "big")
-        entries += len(data).to_bytes(4, "big") + b"\x00" * 4
+        entries += cpu.to_bytes(4, "big") + native_archive.MACHO_CPU_SUBTYPES[cpu].to_bytes(4, "big")
+        entries += offset.to_bytes(4, "big") + len(data).to_bytes(4, "big") + b"\x00" * 4
         payload += data
         offset += len(data)
     return b"\xca\xfe\xba\xbe" + len(slices).to_bytes(4, "big") + bytes(entries + payload)
@@ -248,12 +271,14 @@ def wasm_section(section_id, payload):
     return bytes([section_id]) + wasm_u32(len(payload)) + payload
 
 
-def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malformed=None, entry_index=0, code=True):
+def wasm_library(*, shared=False, memory=True, export=True, trailing=b"", malformed=None, entry_index=0, code=True, imported_function=False):
     type_payload = b"\x01\x60\x00\x00" if malformed != "type" else b"\x01\x00"
     sections = [wasm_section(1, type_payload)]
     if memory:
-        import_payload = b"\x01\x03env\x06memory\x02" + wasm_u32(2 if shared else 0) + b"\x01"
-        sections.append(wasm_section(2, import_payload))
+        imports = b"\x03env\x06memory\x02" + wasm_u32(2 if shared else 0) + b"\x01"
+        if imported_function:
+            imports = b"\x03env\x01f\x00\x00" + imports
+        sections.append(wasm_section(2, wasm_u32(2 if imported_function else 1) + imports))
     sections.append(wasm_section(3, b"\x01\x00"))
     table_payload = b"\x01\x70\x00\x01" if malformed != "table" else b"\x01\x70\x00"
     sections.append(wasm_section(4, table_payload))
@@ -470,8 +495,13 @@ class NativeArchiveTests(unittest.TestCase):
         cases = (
             ("macos-ios-version", "macos", macos_path, macho_fat(("arm64", "x86_64"), version_min=0x25), "platform differs"),
             ("ios-macos-version", "ios", ios_device, macho_thin("arm64", version_min=0x24), "platform differs"),
-            ("mixed-platform-commands", "macos", macos_path, macho_fat(("arm64", "x86_64"), conflict=True), "format differs"),
-            ("duplicate-legacy-platform", "macos", macos_path, macho_fat(("arm64", "x86_64"), version_min=0x24, conflict=True), "format differs"),
+            ("conflicting-platform-commands", "macos", macos_path, macho_fat(("arm64", "x86_64"), conflict=0x25), "format differs"),
+            ("duplicate-legacy-platform", "macos", macos_path, macho_fat(("arm64", "x86_64"), version_min=0x24, conflict=0x24), "format differs"),
+            ("export-zero-address", "ios", ios_device,
+             macho_thin("arm64", version_min=0x25, trie=macho_export_trie(b"_gdext_rust_init", address=0)),
+             "entry symbol"),
+            ("symtab-zero-section", "ios", ios_device, macho_symtab_only("arm64", section=0), "entry symbol"),
+            ("symtab-zero-value", "ios", ios_device, macho_symtab_only("arm64", value=0), "entry symbol"),
         )
         for name, target, path, data, message in cases:
             with self.subTest(case=name):
@@ -479,6 +509,21 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target)
+        members = native_members(ROOT, "ios")
+        members[ios_device] = macho_symtab_only("arm64")
+        self.validate(members, "ios")
+        members = native_members(ROOT, "macos")
+        fat = bytearray(macho_fat(("arm64", "x86_64")))
+        fat[16:20] = (8).to_bytes(4, "big")
+        members[macos_path] = bytes(fat)
+        with self.assertRaisesRegex(ValueError, "format differs"):
+            self.validate(members, "macos")
+        fat = bytearray(macho_fat(("arm64", "x86_64")))
+        first = int.from_bytes(fat[16:20], "big")
+        fat[36:40] = first.to_bytes(4, "big")
+        members[macos_path] = bytes(fat)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.validate(members, "macos")
         truncated = bytearray(macho_thin("arm64", version_min=0x24))
         truncated[36:40] = (8).to_bytes(4, "little")
         members = native_members(ROOT, "macos")
@@ -520,6 +565,7 @@ class NativeArchiveTests(unittest.TestCase):
             ("wasm-bad-global", "web", wasm_path, wasm_library(malformed="global"), "format differs"),
             ("wasm-bad-element", "web", wasm_path, wasm_library(malformed="element"), "format differs"),
             ("wasm-bad-data", "web", wasm_path, wasm_library(malformed="data"), "format differs"),
+            ("wasm-imported-entry", "web", wasm_path, wasm_library(imported_function=True), "format differs"),
             ("wasm-bad-export-index", "web", wasm_path, wasm_library(entry_index=1), "format differs"),
             ("wasm-missing-code", "web", wasm_path, wasm_library(code=False), "format differs"),
             ("elf-note-budget", "linux", linux_path, elf_note_bomb(ARCH), "format differs"),
@@ -1265,6 +1311,21 @@ class NativePackageBuilderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsupported native addon file"):
                 export.install_package(project, rejected, "linux")
             self.assertFalse(rejected.exists())
+
+
+    def test_install_package_rejects_symlinked_project_addons(self):
+        with mock.patch.object(export, "ROOT", self.root), mock.patch.object(export, "CACHE", self.root / "cache"), \
+                mock.patch.object(export, "HOST", "linux"), mock.patch.object(export, "ARCH", "arm64"), \
+                mock.patch.object(export, "LIB", "libfortress_gdextension_experiment.so"):
+            project = self.project("linked")
+            outside = self.root / "outside"
+            outside.mkdir()
+            shutil.rmtree(project / "addons")
+            os.symlink(outside, project / "addons")
+            with self.assertRaisesRegex(ValueError, "symlink or junction"):
+                export.install_package(project, self.root / "linked.zip", "linux")
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertFalse((self.root / "linked.zip").exists())
 
 
 if __name__ == "__main__":

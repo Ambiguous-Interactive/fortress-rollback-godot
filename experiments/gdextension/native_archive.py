@@ -54,6 +54,7 @@ WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{index}" for in
 ELF_MACHINES = {"arm64": 183, "x86_64": 62}
 PE_MACHINES = {"arm64": 0xAA64, "x86_64": 0x8664}
 MACHO_CPU_TYPES = {0x0100000C: "arm64", 0x01000007: "x86_64"}
+MACHO_CPU_SUBTYPES = {0x0100000C: 0, 0x01000007: 3}
 MACHO_THIN_MAGIC = b"\xcf\xfa\xed\xfe"
 MACHO_FAT_FORMATS = {
     b"\xca\xfe\xba\xbe": ("big", 20, False),
@@ -365,6 +366,8 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
     stack: list[tuple[int, bytes]] = [(0, b"")]
     visited: set[int] = set()
     found = False
+    prefix_budget = max(65536, len(trie) * 4)
+    prefix_bytes = 0
     while stack:
         offset, prefix = stack.pop()
         if offset >= end or offset in visited:
@@ -382,13 +385,14 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
                 if terminator < 0:
                     raise ValueError(f"native archive library format differs: {tag}")
                 payload = terminator + 1
+                address = 0
             else:
-                _, payload = _macho_uleb(trie, payload, terminal_end, tag)
+                address, payload = _macho_uleb(trie, payload, terminal_end, tag)
                 if flags & 0x10:
                     _, payload = _macho_uleb(trie, payload, terminal_end, tag)
             if payload != terminal_end:
                 raise ValueError(f"native archive library format differs: {tag}")
-            if prefix == target:
+            if prefix == target and flags & 0x1B == 0 and address != 0:
                 found = True
         if terminal_end >= end:
             raise ValueError(f"native archive library format differs: {tag}")
@@ -402,6 +406,9 @@ def _macho_export_contains(trie: bytes, target: bytes, tag: str) -> bool:
             position = terminator + 1
             child_offset, position = _macho_uleb(trie, position, end, tag)
             if child_offset >= end:
+                raise ValueError(f"native archive library format differs: {tag}")
+            prefix_bytes += len(prefix) + len(edge)
+            if prefix_bytes > prefix_budget:
                 raise ValueError(f"native archive library format differs: {tag}")
             stack.append((child_offset, prefix + edge))
     return found
@@ -432,7 +439,9 @@ def _macho_symtab_contains(
         if data[strings_start + name_index:strings_start + name_index + len(wanted)] != wanted:
             continue
         kind = data[symbol + 4]
-        if (kind & 0x0E) == 0x0E and kind & 0x01 and not kind & 0x10 and not kind & 0xE0:
+        section = data[symbol + 5]
+        value = int.from_bytes(data[symbol + 8:symbol + 16], "little")
+        if (kind & 0x0E) == 0x0E and kind & 0x01 and not kind & 0x10 and not kind & 0xE0 and section != 0 and value != 0:
             return True
     return False
 
@@ -444,8 +453,9 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
         or int.from_bytes(data[start + 12:start + 16], "little") != 6
     ):
         raise ValueError(f"native archive library format differs: {tag}")
-    architecture = MACHO_CPU_TYPES.get(int.from_bytes(data[start + 4:start + 8], "little"))
-    if architecture is None:
+    cpu = int.from_bytes(data[start + 4:start + 8], "little")
+    architecture = MACHO_CPU_TYPES.get(cpu)
+    if architecture is None or int.from_bytes(data[start + 8:start + 12], "little") & 0x00FFFFFF != MACHO_CPU_SUBTYPES[cpu]:
         raise ValueError(f"native archive library format differs: {tag}")
     command_count = int.from_bytes(data[start + 16:start + 20], "little")
     command_bytes = int.from_bytes(data[start + 20:start + 24], "little")
@@ -550,10 +560,12 @@ def _macho_architectures(data: bytes, tag: str, expected_platform: int) -> set[s
     if count == 0 or count > 8 or 8 + count * entry_size > len(data):
         raise ValueError(f"native archive library format differs: {tag}")
     architectures: set[str] = set()
+    ranges: list[tuple[int, int]] = []
     for index in range(count):
         start = 8 + index * entry_size
-        architecture = MACHO_CPU_TYPES.get(int.from_bytes(data[start:start + 4], order))
-        if architecture is None or architecture in architectures:
+        cpu = int.from_bytes(data[start:start + 4], order)
+        architecture = MACHO_CPU_TYPES.get(cpu)
+        if architecture is None or architecture in architectures or int.from_bytes(data[start + 4:start + 8], order) & 0x00FFFFFF != MACHO_CPU_SUBTYPES[cpu]:
             raise ValueError(f"native archive library format differs: {tag}")
         if wide:
             offset = int.from_bytes(data[start + 8:start + 16], order)
@@ -561,7 +573,7 @@ def _macho_architectures(data: bytes, tag: str, expected_platform: int) -> set[s
         else:
             offset = int.from_bytes(data[start + 8:start + 12], order)
             size = int.from_bytes(data[start + 12:start + 16], order)
-        if size < 32 or offset + size > len(data):
+        if size < 32 or offset < 8 + count * entry_size or offset + size > len(data):
             raise ValueError(f"native archive library format differs: {tag}")
         slice_architecture, platform = _macho_thin_metadata(data, offset, offset + size, tag)
         if slice_architecture != architecture:
@@ -569,6 +581,10 @@ def _macho_architectures(data: bytes, tag: str, expected_platform: int) -> set[s
         if platform != expected_platform:
             raise ValueError(f"native archive library platform differs: {tag}")
         architectures.add(architecture)
+        ranges.append((offset, offset + size))
+    ordered = sorted(ranges)
+    if any(previous[1] > following[0] for previous, following in zip(ordered, ordered[1:])):
+        raise ValueError(f"native archive library format differs: {tag}")
     return architectures
 
 
@@ -821,7 +837,8 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                 if kind > 4:
                     raise ValueError(f"native archive library format differs: {tag}")
                 index_value, position = _wasm_u32(data, position, end, tag)
-                if name == b"gdext_rust_init" and kind == 0 and index_value < imported_functions + (defined_functions or 0):
+                if (name == b"gdext_rust_init" and kind == 0 and defined_functions is not None
+                        and imported_functions <= index_value < imported_functions + defined_functions):
                     has_entry = True
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")
