@@ -40,6 +40,14 @@
 - The single re-review of the fix delta found one further defect: staged metadata
   replacement dropped restrictive file modes. It was fixed with staged `modes` and a
   regression that failed at `420 != 384` (`0644` vs `0600`) before the repair.
+- OpenAI Review on head `bce74c12` reported two findings. The Web preset check
+  was fixed by parsing Web preset sections so another enabled preset cannot mask a
+  disabled Web preset (`test_other_enabled_preset_does_not_mask_disabled_web_preset`
+  failed before the parser change). The desktop host-tag finding was declined with
+  evidence: `native_archive._validate_target_libraries('macos')` requires exactly
+  `{'macos'}` and rejects a `macos` archive carrying `linux.x86_64` with
+  `native archive macos library set differs`; only Windows cross-build archives
+  legitimately carry a host library tag.
 - Local evidence covers the Web archive on Linux ARM64. Hosted qualification matrix
   and physical devices/signing remain #444/#452; default switch and Safari remain
   #444/#457; release candidate packaging remains #44.

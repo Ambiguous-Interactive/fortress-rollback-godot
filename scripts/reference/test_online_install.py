@@ -144,7 +144,10 @@ class OnlineInstallerTests(unittest.TestCase):
             addon.mkdir(parents=True)
             marker = addon / 'old.txt'
             marker.write_text('old', encoding='utf-8')
-            (project / 'export_presets.cfg').write_text('[preset.0.options]\nvariant/thread_support=false\n', encoding='utf-8')
+            (project / 'export_presets.cfg').write_text(
+                '[preset.0]\nname="Web"\nplatform="Web"\nrunnable=true\n\n[preset.0.options]\nvariant/thread_support=false\n',
+                encoding='utf-8',
+            )
             with self.assertRaisesRegex(ValueError, 'lacks the extensions support setting'):
                 installer.install_native_addon(project, native_archive(root), replace=True)
             self.assertEqual(marker.read_text(encoding='utf-8'), 'old')
@@ -179,6 +182,23 @@ class OnlineInstallerTests(unittest.TestCase):
                 installer.install_native_addon(project, native_archive(root))
             self.assertIn('variant/extensions_support=false', outside.read_text(encoding='utf-8'))
             self.assertFalse((project / '.godot').exists())
+
+    def test_other_enabled_preset_does_not_mask_disabled_web_preset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            project = root / 'game'
+            installer.create_project(project, include_runtime=False)
+            preset = project / 'export_presets.cfg'
+            preset.write_text(
+                '[preset.0]\nname="Enabled Web"\nplatform="Web"\n\n[preset.0.options]\nvariant/extensions_support=true\nvariant/thread_support=false\n\n'
+                '[preset.1]\nname="Other Web"\nplatform="Web"\n\n[preset.1.options]\nvariant/extensions_support=false\nvariant/thread_support=false\n',
+                encoding='utf-8',
+            )
+            installer.install_native_addon(project, native_archive(root))
+            text = preset.read_text(encoding='utf-8')
+            self.assertNotIn('variant/extensions_support=false', text)
+            self.assertEqual(text.count('variant/extensions_support=true'), 2)
+            self.assertEqual(text.count('variant/thread_support=false'), 2)
 
     @unittest.skipIf(os.name == 'nt', 'POSIX mode bits differ on Windows')
     def test_existing_metadata_modes_are_preserved(self):

@@ -116,16 +116,57 @@ def _web_preset_metadata(project):
     if not os.path.lexists(project / relative):
         return None
     _check_symlink_components(project, relative)
-    preset = project / relative
-    if not preset.is_file():
+    preset_file = project / relative
+    if not preset_file.is_file():
         raise ValueError('project export preset is not a file')
-    text = preset.read_text(encoding='utf-8')
-    if 'variant/extensions_support=true' in text:
-        return None
-    if 'variant/extensions_support=false' not in text:
+    text = preset_file.read_text(encoding='utf-8')
+    lines = text.splitlines()
+    web_presets = set()
+    section = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section = stripped[1:-1].strip()
+            continue
+        if section and section.startswith('preset.') and not section.endswith('.options') and '=' in stripped:
+            key, value = (part.strip() for part in stripped.split('=', 1))
+            if key == 'platform' and value.strip('"\'') == 'Web':
+                web_presets.add(section.removeprefix('preset.'))
+    if not web_presets:
+        raise ValueError('project export preset has no Web preset')
+    options_sections = {f'preset.{preset}.options': preset for preset in web_presets}
+    enabled = set()
+    output = []
+    changed = False
+    section = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section = stripped[1:-1].strip()
+            output.append(line)
+            continue
+        preset = options_sections.get(section)
+        if preset is not None and '=' in stripped:
+            key, value = (part.strip() for part in stripped.split('=', 1))
+            if key == 'variant/extensions_support':
+                if value == 'false':
+                    output.append('variant/extensions_support=true')
+                    changed = True
+                    enabled.add(preset)
+                    continue
+                if value == 'true':
+                    enabled.add(preset)
+                    output.append(line)
+                    continue
+                raise ValueError('project Web export preset has invalid extensions support setting')
+        output.append(line)
+    if web_presets - enabled:
         raise ValueError('project Web export preset lacks the extensions support setting')
-    mode = preset.stat().st_mode & 0o777
-    return relative.as_posix(), text.replace('variant/extensions_support=false', 'variant/extensions_support=true').encode('utf-8'), mode
+    if not changed:
+        return None
+    trailing = '\n' if text.endswith(('\n', '\r')) else ''
+    mode = preset_file.stat().st_mode & 0o777
+    return relative.as_posix(), ('\n'.join(output) + trailing).encode('utf-8'), mode
 
 
 def _write_native_addon(project, files, target, *, replace):
