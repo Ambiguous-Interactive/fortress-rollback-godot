@@ -2,7 +2,8 @@
 
 [Issue #444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444) owns the switch to upstream Fortress.
 Use this contract to qualify a native candidate and review changes to the release scope.
-The [supported features](supported.md) still apply to projects using the GDScript addon.
+The [supported features](supported.md) page separates the default GDScript addon
+from the opt-in native candidate.
 
 ## Session boundary
 

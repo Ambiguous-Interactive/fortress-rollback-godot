@@ -212,6 +212,8 @@
 
 ### Changed
 
+- Publish the default GDScript addon and opt-in native candidate support scope together, including qualified targets, browser profiles and explicit exclusions. [Supported features](docs/supported.md)
+
 - Upgrade the optional upstream-native addon to Fortress protocol v6. Use matching addon packages on every peer in a native room. [Native setup](experiments/gdextension/README.md)
 
 - **Keep PLAN.md a map, not a log**: cap the plan at 180 lines and remove its duplicated status, evidence and history, which now point to GitHub issues, `docs/`, retrospectives and `progress/`; the harness now fails when the plan grows past its budget. Rationale and routing live in `.llm/knowledge/plan-hygiene.md`.

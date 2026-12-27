@@ -1,14 +1,19 @@
 # Fortress Rollback Godot
 
-A **GDScript-only port** of [fortress-rollback](https://github.com/wallstop/fortress-rollback)
+A **Godot integration** for [fortress-rollback](https://github.com/wallstop/fortress-rollback)
 — a fortified, deterministic, GGPO-inspired rollback networking library — targeting
-**Godot 4.x**.
+**Godot 4.x**. The default addon is pure GDScript and needs no native extension.
+An optional native backend candidate links the pinned upstream Rust crate through
+GDExtension.
 
 > [!WARNING]
-> This project is in an early development phase. Local sync-test sessions and
-> an external-input rollback core are implemented. Fixed-membership byte sessions
-> include bounded input exchange and rollback. Optional SignalFish binary relay
-> and direct WebRTC byte delivery are implemented. Browser release validation remains planned.
+> This project is in an early development phase and has not published a supported
+> release. The default GDScript addon implements local sync-test and external-input
+> rollback, fixed-membership byte sessions, optional SignalFish relay and WebRTC
+> delivery, replay, spectators and diagnostics. The optional native candidate has
+> hosted target and six-profile browser qualification at both pinned editors, but
+> it remains opt-in. See [supported features](./docs/supported.md) for exact scope
+> and exclusions.
 
 ## AI-Assisted Development Notice
 
@@ -30,7 +35,10 @@ See [`.llm/context.md`](./.llm/context.md) for the full operating manual.
 [GitHub operations](./.llm/skills/github-operations/SKILL.md) use authenticated
 MCP first and authenticated `gh` CLI for capability gaps.
 
-See the [upstream Rust binding experiment](docs/experiments/upstream-binding.md) for exported mixed-peer tests and a comparison with the GDScript port.
+See the [native launch contract](./docs/native-launch-contract.md) for the
+optional native candidate scope and evidence, and the
+[upstream Rust binding experiment](./docs/experiments/upstream-binding.md)
+for exported mixed-peer tests and a comparison with the GDScript port.
 
 ## Quick Start
 
@@ -62,10 +70,12 @@ The guide separates supported behavior from the remaining physical-departure and
 Hot join and session reactivation remain unavailable; see [supported features](./docs/supported.md#explicit-exclusions).
 
 For an addon-only install, [build and verify a candidate archive](./docs/package.md).
+The optional native candidate installs a validated prebuilt archive into a clean
+example project through [the native setup guide](./experiments/gdextension/README.md#install-and-use).
 
-The [supported features](./docs/supported.md) page states the supported Godot
-versions, browsers, player counts, transports and game-facing features, and
-lists the features that are deliberately not supported yet.
+The [supported features](./docs/supported.md) page separates the default GDScript
+addon from the optional native candidate and states the supported Godot versions,
+targets, browsers, player counts, transports and explicit exclusions.
 
 To add rollback to your own game, follow the [integration guide](./docs/integration.md).
 It covers inputs, snapshots, the frame loop, stalls, errors and sounds that must not replay after rollback.
@@ -116,7 +126,9 @@ make llm-index
 pins and reproducible upstream/native/web probes. The
 [interface ADR](./docs/contracts.md) and [evidence policy](./docs/verification-policy.md)
 define the next implementation gates. These development artifacts do not imply
-that a supported browser release is available.
+that a supported release is available. The [native launch contract](./docs/native-launch-contract.md)
+records the qualified candidate surface, its remaining gates and the legacy
+compatibility dispositions.
 
 The [session guide](./docs/session.md) documents the shared expert engine,
 bounded snapshots and thin game driver. The [raw input queue](./docs/input-queue.md)
