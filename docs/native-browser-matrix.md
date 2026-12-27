@@ -45,10 +45,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Every browser instance reports Chromium
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Every browser instance reports Chromium
 156.0.8078.4.
 
 Every archive log hash matched its receipt. The replays matched the original
@@ -69,11 +70,10 @@ channel carried direct input both ways with fresh reciprocal ICE credentials,
 and the old channel and connection retired. No room reported a close warning,
 and every seat issued a successful Leave.
 
-The candidate branch stays fixed for the other profiles. Use `cell=all` (the
-default) to record a complete profile; a batch that names individual cells is
-partial and does not close #39. Run a profile with `qualification=<profile>`,
-`cell=all` and `--ref qualify/native-candidate-21dc6109`; do not move the
-branch.
+Use `cell=all` (the default) to record a complete profile; a batch that names
+individual cells is partial and does not close #39. Every run in this matrix
+used the fixed candidate branch `qualify/native-candidate-21dc6109`; a refresh
+pins its own candidate branch and re-dispatches all six profiles.
 
 ## Stock Firefox rooms
 
@@ -112,10 +112,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Every browser instance reports Firefox
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Every browser instance reports Firefox
 157.0.
 
 Every archive log hash matched its receipt. The replays matched the original
@@ -298,10 +299,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Every browser instance reports WebKit
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Every browser instance reports WebKit
 27.2.
 
 Every archive log hash matched its receipt. The replays matched the original
@@ -366,10 +368,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Browser peers alternated Chromium
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Browser peers alternated Chromium
 156.0.8078.4 and Playwright WebKit 27.2 by peer index; the frozen game slots can
 differ from those peer indices.
 
@@ -432,10 +435,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Browser peers alternated Chromium
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Browser peers alternated Chromium
 156.0.8078.4 and Firefox 157.0 by peer index; the frozen game slots can differ
 from those peer indices.
 
@@ -493,10 +497,11 @@ Web jobs and their playable room steps concluded `success`.
 
 Both ZIP digests matched GitHub. Both pins produced an addon archive with
 SHA-256 `490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f`,
-matching `qualification.json`, each room receipt, the current target
-qualification Web archive and the packaged Web module
-(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`). Every
-receipt lists the ten configured cells. Browser peers alternated Firefox 157.0
+matching `qualification.json`, each room receipt and the current target
+qualification Web archive. The packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
+the staged and exported hashes in every receipt. Every receipt lists the ten
+configured cells. Browser peers alternated Firefox 157.0
 and Playwright WebKit 27.2 by peer index; the frozen game slots can differ from
 those peer indices.
 
@@ -899,7 +904,7 @@ unzip -p "$zip" "native-online/$log" | node -e '
   const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
   const { assertRecoveredRoom } = require("./scripts/reference/browser/native_recovery.cjs");
   const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players,
-    closeErrors, closeProofs, close_diagnostics = [], departureCommands } = JSON.parse(readFileSync(0, "utf8"));
+    atClose, closeErrors, closeProofs, close_diagnostics = [], departureCommands } = JSON.parse(readFileSync(0, "utf8"));
   const cell = process.argv[1];
   assert.equal(route + ":" + players, cell);
   for (const error of closeErrors) {
@@ -920,11 +925,14 @@ unzip -p "$zip" "native-online/$log" | node -e '
     assert.equal(typeof diagnostic.initiator, "boolean", "the diagnostic records the initiating endpoint role");
     assert.equal(typeof diagnostic.recipient, "boolean", "the diagnostic records the reciprocal endpoint role");
     assert.equal(diagnostic.initiator !== diagnostic.recipient, true, "the diagnostic belongs to one endpoint role");
+    assert.equal(diagnostic.recovery, true, "the diagnostic requires the recovery room");
     assert.equal(diagnostic.closed_channel_state, 1, "the target channel was open before the close");
     assert.ok(recoveryEvidence, "accepted diagnostics belong to a recovery room");
     const pair = recoveryEvidence.pairs.find(({ slots }) => slots.includes(diagnostic.index));
     assert.ok(pair, "the diagnostic page belongs to an injected pair");
     const [closer, recipient] = pair.slots;
+    assert.equal(diagnostic.closed_channel_state, atClose[closer].closed_channel_state,
+      "the diagnostic channel state matches the initiating page's pre-close snapshot");
     assert.equal(diagnostic.initiator, diagnostic.index === closer, "initiator marks the closing page");
     assert.equal(diagnostic.recipient, diagnostic.index === recipient, "recipient marks the closed peer");
     assert.equal(diagnostic.target_index, diagnostic.index === closer ? recipient : closer,
@@ -983,7 +991,6 @@ unzip -p "$zip" "native-online/$log" | node -e '
   [Chromium/Firefox profile](#same-candidate-chromiumfirefox-profile),
   [Chromium/WebKit profile](#same-candidate-chromiumwebkit-profile),
   and [Firefox/WebKit profile](#same-candidate-firefoxwebkit-profile).
-  All six profiles are recorded at that candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement

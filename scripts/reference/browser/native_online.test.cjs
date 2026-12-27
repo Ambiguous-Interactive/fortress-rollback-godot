@@ -19,6 +19,8 @@ test('the elevated engine read is deferred only on one injected pair endpoint du
       phase: { phase: 'warmup' },
       participant: { initiator: false, recipient: false },
       both: { initiator: true, recipient: true },
+      missingRecipient: { recipient: undefined },
+      missingInitiator: { initiator: undefined },
       recovery: { recovery: false },
       bare: { text: 'ERROR: ERR_UNAVAILABLE' },
       script: { text: 'SCRIPT ERROR: Method/function failed. Returning: ERR_UNAVAILABLE' },
@@ -40,6 +42,8 @@ test('the elevated engine read is accepted only after the room close and recover
       phase: { phase: 'replacement Offers' },
       participant: { initiator: false, recipient: false },
       both: { initiator: true, recipient: true },
+      missingRecipient: { recipient: undefined },
+      missingInitiator: { initiator: undefined },
       recovery: { recovery: false },
       text: { text: 'ERROR: ERR_UNAVAILABLE' },
     };
