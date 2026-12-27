@@ -2051,7 +2051,7 @@ async function leaveWithReceipt(page, trace) {
 
 function closeDiagnosticApplies({ text, phase, recovery, initiator, recipient }) {
   return text === ENGINE_UNAVAILABLE && phase === 'physical channel close' && recovery === true
-    && (initiator === true || recipient === true);
+    && ((initiator === true && recipient === false) || (initiator === false && recipient === true));
 }
 
 function closeDiagnosticAccepted(observation, roomPassed) {
