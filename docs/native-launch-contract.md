@@ -101,6 +101,11 @@ terminal controls per run) and all ten Chromium playable native rooms:
 overlapping replacement. All Web rooms compared at least 40 original confirmed
 rows; the close, recovery and overlap rooms confirmed 42–192 on 4.3 and
 45–198 on 4.7.2.
+The [fresh browser profile matrix](native-browser-matrix.md#same-candidate-chromium-profile)
+at candidate `21dc610930266b236159bfd97725437b77853675` qualified all six
+browser profiles across both pins with the same Web addon archive SHA-256
+`490c5ac9e6d14e7f5417a99119f4a20c9778085c784feccfd7b41979c139756f` and passed
+all 120 room replays.
 
 The macOS archive carries both arm64 and x86-64 slices, but hosted execution
 qualified Apple Silicon only. Linux execution qualified `x86_64`; local
