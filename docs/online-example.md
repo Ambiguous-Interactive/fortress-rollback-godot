@@ -71,8 +71,9 @@ Add `--sdk "$TOOLS_DIR/$SDK_ROOT"` to copy the extracted SDK in the same command
 The installer validates the archive's runtime files, attribution, target and host
 architecture before writing. It registers the extension and enables Web extensions
 support only for a Web archive. Repeat with `--native-addon` on an installed example
-project to replace both native addon directories together. Use `--native-target` to
-assert the expected target explicitly.
+project to replace both native addon directories together; omit `--sdk` when the
+SDK is already installed. Use `--native-target` to assert the expected target
+explicitly.
 
 Select **Native / WebRTC** or **Native / relay** and a room size from 2 to 8.
 Everyone joining the room uses the same mode and player count. Each browser

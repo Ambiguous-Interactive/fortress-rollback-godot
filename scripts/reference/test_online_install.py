@@ -169,6 +169,26 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertTrue(link.is_symlink())
 
     @unittest.skipIf(os.name == 'nt', 'symlink permissions differ on Windows')
+    def test_sdk_refuses_symlinked_destination_components(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sdk = make_sdk(root)
+            for link_name in ('addons', 'addons/signal_fish'):
+                with self.subTest(link=link_name):
+                    project = root / ('game-' + link_name.replace('/', '-'))
+                    installer.create_project(project, include_runtime=False)
+                    outside = root / ('outside-' + link_name.replace('/', '-'))
+                    outside.mkdir()
+                    if '/' in link_name:
+                        (project / 'addons').mkdir()
+                    (project / link_name).symlink_to(outside, target_is_directory=True)
+                    result = subprocess.run([sys.executable, str(CLI), '--project', str(project), '--sdk', str(sdk)],
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('symlink', result.stderr)
+                    self.assertEqual(list(outside.iterdir()), [])
+
+    @unittest.skipIf(os.name == 'nt', 'symlink permissions differ on Windows')
     def test_installer_refuses_symlinked_preset_write(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -191,12 +211,13 @@ class OnlineInstallerTests(unittest.TestCase):
             preset = project / 'export_presets.cfg'
             preset.write_text(
                 '[preset.0]\nname="Enabled Web"\nplatform="Web"\n\n[preset.0.options]\nvariant/extensions_support=true\nvariant/thread_support=false\n\n'
-                '[preset.1]\nname="Other Web"\nplatform="Web"\n\n[preset.1.options]\nvariant/extensions_support=false\nvariant/thread_support=false\n',
+                '[preset.1]\nname="Other Web"\nplatform="Web"\n\n[preset.1.options]\nvariant/extensions_support=false\nvariant/thread_support=true\n',
                 encoding='utf-8',
             )
             installer.install_native_addon(project, native_archive(root))
             text = preset.read_text(encoding='utf-8')
             self.assertNotIn('variant/extensions_support=false', text)
+            self.assertNotIn('variant/thread_support=true', text)
             self.assertEqual(text.count('variant/extensions_support=true'), 2)
             self.assertEqual(text.count('variant/thread_support=false'), 2)
 

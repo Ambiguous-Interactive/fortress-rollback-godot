@@ -48,6 +48,11 @@
   `{'macos'}` and rejects a `macos` archive carrying `linux.x86_64` with
   `native archive macos library set differs`; only Windows cross-build archives
   legitimately carry a host library tag.
+- The second OpenAI review on `788d5c6f` found that a Web preset with thread
+  support enabled stayed threaded and that SDK copy followed a symlinked
+  destination directory. Web preset installation now forces thread support off
+  too, SDK destination components reject symlinks, and both paths have controls.
+  The README now tells upgrades to omit `--sdk` when the SDK already exists.
 - Local evidence covers the Web archive on Linux ARM64. Hosted qualification matrix
   and physical devices/signing remain #444/#452; default switch and Safari remain
   #444/#457; release candidate packaging remains #44.
