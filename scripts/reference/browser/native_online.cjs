@@ -2049,8 +2049,9 @@ async function leaveWithReceipt(page, trace) {
     `leave failed: command ${trace.id} returned code ${trace.published.code} in state ${trace.published.state}`);
 }
 
-function closeDiagnosticApplies({ text, phase, recovery, initiator }) {
-  return text === ENGINE_UNAVAILABLE && phase === 'physical channel close' && recovery === true && initiator === true;
+function closeDiagnosticApplies({ text, phase, recovery, initiator, recipient }) {
+  return text === ENGINE_UNAVAILABLE && phase === 'physical channel close' && recovery === true
+    && ((initiator === true && recipient === false) || (initiator === false && recipient === true));
 }
 
 function closeDiagnosticAccepted(observation, roomPassed) {
@@ -2263,7 +2264,8 @@ async function run(root, endpoint, mode, players, browserPair, control) {
           const controller = { controller_ms: performance.now(), controller_order: ++postReleaseOrder };
           postReleaseCheckpoint(postRelease[index], text, controller, roomIdentities?.roster, roomIdentities?.uuids[index], comparedFrames, wireVersion);
         }
-        const classified = classifyConsoleText({ text, phase, recovery, initiator: physicalTargets.has(index) });
+        const classified = classifyConsoleText({ text, phase, recovery,
+          initiator: physicalTargets.has(index), recipient: physicalClosers.has(index) });
         if (classified?.diagnostic) {
           closeDiagnostics.push({ index, ...classified.diagnostic, controller_ms: performance.now(), accepted: false });
         } else if (classified?.error) {
@@ -2646,11 +2648,12 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     if (physicalRelayFailure) throw physicalRelayFailure;
     phase = 'close diagnostic audit';
     for (const diagnostic of closeDiagnostics) {
-      const target = physicalTargets.get(diagnostic.index);
+      const target = diagnostic.initiator ? physicalTargets.get(diagnostic.index) : physicalClosers.get(diagnostic.index);
+      const closer = diagnostic.initiator ? diagnostic.index : physicalClosers.get(diagnostic.index);
       Object.assign(diagnostic, {
         target_index: target ?? null,
         target_uuid: direct?.[target]?.uuid ?? null,
-        closed_channel_state: atClose?.[diagnostic.index]?.closed_channel_state ?? null,
+        closed_channel_state: atClose?.[closer]?.closed_channel_state ?? null,
       });
     }
     const rejectedDiagnostics = auditCloseDiagnostics(closeDiagnostics, roomPassed)
