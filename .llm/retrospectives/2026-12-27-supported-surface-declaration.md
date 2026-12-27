@@ -27,7 +27,18 @@
 
 ## Review and Limits
 
-- Pending adversarial review and GitHub feedback scan.
+- Fresh-context adversarial review found the first check revision could pass with
+  missing targets or profiles (substring collisions across table text), accepted
+  renamed-evidence vacuity, did not check pinned browser versions or required scope
+  rows, and reviewed docs claiming a general installer (desktop/Web only), calling
+  Apple Silicon macOS an excluded "Apple device", omitting the natural-expiry
+  issue owners, and using ambiguous wire wording. All were fixed in `4932ab3e` with
+  controls for longer engine versions, fake browser versions, missing scope rows,
+  mixed-profile collisions and empty evidence tables; the link checker now skips
+  fenced/inline code and reads titled links.
+- CodeRabbit's current-head inline finding asked for exact complete engine-version
+  tokens so `4.3.1` cannot satisfy pin `4.3`; `4932ab3e` parses complete tokens and
+  compares the declared set to the pinned set, with `test_longer_engine_version_does_not_satisfy_pin`.
 - The change is documentation and a documentation check; no runtime behavior changed.
 
 ## Prune Ledger
