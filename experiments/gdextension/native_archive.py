@@ -1377,7 +1377,13 @@ def _extract_with_windows_handles(project: Path, files: dict[str, bytes], remova
         close_all()
 
 
-def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
+def extract_files(
+    project: Path,
+    files: dict[str, bytes],
+    *,
+    remove: tuple[Path, ...] = (),
+    modes: dict[str, int] | None = None,
+) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
     _check_project_links(project)
@@ -1396,6 +1402,8 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
             destination = stage / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
+            if modes is not None and name in modes:
+                destination.chmod(modes[name])
         if _SECURE_DIRECTORY_FDS:
             _extract_with_directory_fds(project, files, relative_removals, stage)
         else:

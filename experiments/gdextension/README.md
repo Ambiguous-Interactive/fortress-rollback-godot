@@ -6,14 +6,26 @@ The GDScript-only addon in the main project has its own protocol and release con
 
 ## Install and use
 
-Extract the archive for your editor architecture and export target into your Godot project. Restart the editor.
-The archive installs both `addons/fortress_rollback` (the GDScript driver and runtime) and
-`addons/fortress_native` (the extension manifest and compiled libraries).
-Install it into a fresh project or replace both directories together when upgrading.
-Install the SignalFish SDK separately if your game uses it.
-A Web archive includes the host editor library and the single-threaded Web side module.
-Enable **Extensions Support** and turn off **Thread Support** in the Web export preset.
-Use the [Godot Web export instructions](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html#thread-and-extension-support)
+Install the archive for your editor architecture and export target into a fresh
+example project with the documented installer:
+
+```sh
+python3 scripts/reference/online_install.py --project /path/to/new-project \
+  --native-addon /path/to/addon.zip [--sdk /path/to/extracted-sdk]
+```
+
+The installer validates the archive before writing, installs both
+`addons/fortress_rollback` (the GDScript driver and runtime) and
+`addons/fortress_native` (the extension manifest and compiled libraries), and
+registers the extension. For a Web archive it enables **Extensions Support** and
+leaves **Thread Support** off in the generated Web export preset. Repeat the
+command on an installed example project to replace both addon directories
+together when upgrading; omit `--sdk` when the SDK is already installed. The
+optional `--sdk` copies the extracted SignalFish SDK in the same run. You can
+also extract the archive manually into a Godot project and restart the editor.
+
+A Web archive includes the host editor library and the single-threaded Web side
+module. Use the [Godot Web export instructions](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html#thread-and-extension-support)
 for hosting requirements.
 
 Prebuilt archives are validated before packaging or installation. The archive must contain exactly the runtime addon files, the native manifest and its expected libraries for the target, each library binary matching its manifest tag's format, architecture and platform with loadable ELF/PE/Mach-O/Wasm structure and an exported `gdext_rust_init` symbol (and a single-threaded WebAssembly module), the pinned Fortress MIT license and the canonical `NOTICE.txt` naming the pinned Fortress revision and godot-rust attribution. Development files, symlinks, junctions, duplicate or unsafe entries, missing or wrong-target libraries, symlinked extraction paths and stale attribution fail closed. Archives use fixed ZIP metadata so identical inputs produce identical bytes. Run the archive controls with `python3 -m unittest discover -s scripts/reference -p 'test_native_archive.py' -v`.

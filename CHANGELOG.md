@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add `--native-addon` to the clean-project online installer to validate and install a prebuilt native addon archive with the example project. [Native setup](experiments/gdextension/README.md#install-and-use)
+
 - Add an opt-in native sync-test backend to the offline example when a compatible native addon is installed. [Offline guide](docs/offline-example.md)
 
 - Resume an online match while a replay finish is waiting for remote inputs. [Recording guide](docs/online-example.md#record-and-download-a-replay)

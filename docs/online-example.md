@@ -58,6 +58,23 @@ Use the archive built from the same revision as the example. For Web, enable
 **Extensions Support**, leave **Thread Support** off, and export with the matching
 Web dynamic-linking, single-threaded template.
 
+The example installer accepts the archive directly and performs those checks and
+preset changes for a fresh project. With the variables from
+[Install and run](#install-and-run), run:
+
+```sh
+python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" \
+  --native-addon "$TOOLS_DIR/addon.zip"
+```
+
+Add `--sdk "$TOOLS_DIR/$SDK_ROOT"` to copy the extracted SDK in the same command.
+The installer validates the archive's runtime files, attribution, target and host
+architecture before writing. It registers the extension and enables Web extensions
+support only for a Web archive. Repeat with `--native-addon` on an installed example
+project to replace both native addon directories together; omit `--sdk` when the
+SDK is already installed. Use `--native-target` to assert the expected target
+explicitly.
+
 Select **Native / WebRTC** or **Native / relay** and a room size from 2 to 8.
 Everyone joining the room uses the same mode and player count. Each browser
 controls one player. The app validates the backend and schema at room admission
@@ -98,6 +115,11 @@ python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR"
 "$GODOT" --headless --path "$EXAMPLE_DIR" --editor --quit
 "$GODOT" --path "$EXAMPLE_DIR"
 ```
+
+For a native project, add `--native-addon "$TOOLS_DIR/addon.zip"` to the installer
+command. It validates the archive and configures the Web preset for the extension;
+see [Try the native backend](#try-the-native-backend). Pass `--sdk` to the first
+installer command to copy the extracted SDK in the same step.
 
 The installer copies only the runtime addon, online/offline scenes and their dependencies,
 licenses, a minimal project, and a Web export preset. It does not copy this checkout's

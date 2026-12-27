@@ -4,7 +4,7 @@ from contextlib import nullcontext
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -18,17 +18,13 @@ from browser.webrtc_import import freeze_after_import
 from browser.webrtc_runner import run_browser
 from fetch import MANIFEST, ROOT, digest, parse_manifest
 from godot_smoke import prepare_editor, run
-from online_install import create_project, install_sdk, server_config
+from online_install import create_project, install_native_addon, install_sdk, server_config
 from receipt_arguments import ReceiptParser
 from run import begin_results
 from signalfish_probe import file_identity, inventory
 
 sys.path.insert(0, str(ROOT / 'scripts'))
 import host_capacity  # noqa: E402
-from package_addon import ADDON  # noqa: E402
-sys.path.insert(0, str(ROOT / 'experiments/gdextension'))
-from export import ARCH, HOST  # noqa: E402
-from native_archive import extract_files, validate_archive  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts/oracle'))
 from source_wire import REVIEWED_REVISION, wire_version  # noqa: E402
 
@@ -48,15 +44,7 @@ RECOVERY_HISTORY_LIMIT = 512
 
 
 def install_addon(project, archive):
-    addon_folder = PurePosixPath(EXTENSION).parent
-    runtime_folder = PurePosixPath(ADDON.as_posix())
-    if any((project / directory).exists() for directory in (addon_folder, runtime_folder)):
-        raise ValueError('native addon directories must be absent before installation')
-    files = validate_archive(archive, root=ROOT, target='web', architecture=ARCH, host=HOST)
-    extract_files(project, files)
-    (project / '.godot').mkdir()
-    (project / '.godot/extension_list.cfg').write_text(f'res://{EXTENSION}\n', encoding='utf-8')
-    return files
+    return install_native_addon(project, archive, target='web')
 
 
 def stage_export(root, output, editor, templates, sdk, addon, environment, trace_relay_wire=False):
