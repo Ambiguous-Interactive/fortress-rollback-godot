@@ -2,10 +2,29 @@
 """Create a standalone example project; development tooling stays in this checkout."""
 import argparse
 import json
+import os
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+NATIVE = ROOT / 'experiments/gdextension'
+if str(NATIVE) not in sys.path:
+    sys.path.insert(0, str(NATIVE))
+
+from export import ARCH, HOST  # noqa: E402
+from native_archive import (  # noqa: E402
+    _check_symlink_components,
+    _manifest_sections,
+    _validate_target_libraries,
+    extract_files,
+    validate_archive,
+)
+
+TARGETS = ('web', 'linux', 'macos', 'windows')
+EXTENSION = 'res://addons/fortress_native/fortress.gdextension'
+NATIVE_MANIFEST = 'addons/fortress_native/fortress.gdextension'
+EXTENSION_LIST = '.godot/extension_list.cfg'
 PROJECT = '''config_version=5
 [application]
 config/name="Fortress online example"
@@ -31,12 +50,106 @@ variant/thread_support=false
 '''
 
 
-def install_sdk(project, sdk):
-    source = sdk / 'addons/signal_fish'
+def _sdk_source(sdk):
+    source = Path(sdk) / 'addons/signal_fish'
     for filename in ('LICENSE', 'signal_fish_client.gd', 'signal_fish_config.gd', 'webrtc/sf_webrtc_mesh.gd'):
         if not (source / filename).is_file():
             raise ValueError('SDK installation is incomplete: ' + filename)
-    shutil.copytree(source, project / 'addons/signal_fish')
+    return source
+
+
+def _sdk_destination(project):
+    destination = Path(project) / 'addons/signal_fish'
+    if os.path.lexists(destination):
+        raise ValueError('SDK destination already exists: addons/signal_fish')
+    return destination
+
+
+def install_sdk(project, sdk):
+    source = _sdk_source(sdk)
+    destination = _sdk_destination(project)
+    shutil.copytree(source, destination)
+
+
+def _archive_target(tags):
+    if 'web.wasm32' in tags:
+        return 'web'
+    if tags == {'macos'}:
+        return 'macos'
+    if any(tag.startswith('windows.') for tag in tags) and all(tag.startswith(('windows.', 'linux.', 'macos.')) for tag in tags):
+        return 'windows'
+    if len(tags) == 1 and next(iter(tags)).startswith('linux.'):
+        return 'linux'
+    raise ValueError('native addon archive target is not supported by the online example installer')
+
+
+def validate_native_addon(archive, *, target=None):
+    files = validate_archive(archive, root=ROOT)
+    tags = set(_manifest_sections(files[NATIVE_MANIFEST]).get('libraries', {}))
+    detected = _archive_target(tags)
+    if target is not None and target != detected:
+        raise ValueError(f'native addon archive target is {detected}, not {target}')
+    _validate_target_libraries(detected, tags, ARCH, HOST)
+    host_tag = f'{HOST}.{ARCH}'
+    if detected not in ('web', HOST) and host_tag not in tags:
+        raise ValueError(f'native addon archive target {detected} cannot run in the {HOST} editor')
+    return files, detected
+
+
+def _extension_metadata(project):
+    relative = Path(EXTENSION_LIST)
+    _check_symlink_components(project, relative)
+    destination = project / relative
+    if os.path.lexists(destination.parent) and not destination.parent.is_dir():
+        raise ValueError('extension list directory is not a directory')
+    if os.path.lexists(destination) and not destination.is_file():
+        raise ValueError('extension list is not a file')
+    lines = destination.read_text(encoding='utf-8').splitlines() if destination.is_file() else []
+    mode = destination.stat().st_mode & 0o777 if destination.is_file() else None
+    if EXTENSION not in lines:
+        lines.append(EXTENSION)
+    return relative.as_posix(), ('\n'.join(lines) + '\n').encode('utf-8'), mode
+
+
+def _web_preset_metadata(project):
+    relative = Path('export_presets.cfg')
+    if not os.path.lexists(project / relative):
+        return None
+    _check_symlink_components(project, relative)
+    preset = project / relative
+    if not preset.is_file():
+        raise ValueError('project export preset is not a file')
+    text = preset.read_text(encoding='utf-8')
+    if 'variant/extensions_support=true' in text:
+        return None
+    if 'variant/extensions_support=false' not in text:
+        raise ValueError('project Web export preset lacks the extensions support setting')
+    mode = preset.stat().st_mode & 0o777
+    return relative.as_posix(), text.replace('variant/extensions_support=false', 'variant/extensions_support=true').encode('utf-8'), mode
+
+
+def _write_native_addon(project, files, target, *, replace):
+    project = Path(project)
+    directories = (project / 'addons/fortress_rollback', project / 'addons/fortress_native')
+    existing = [directory for directory in directories if os.path.lexists(directory)]
+    if existing and not replace:
+        raise ValueError('native addon directories must be absent before installation')
+    extension_name, extension_data, extension_mode = _extension_metadata(project)
+    metadata = {extension_name: extension_data}
+    modes = {extension_name: extension_mode} if extension_mode is not None else {}
+    if target == 'web':
+        preset = _web_preset_metadata(project)
+        if preset is not None:
+            metadata[preset[0]] = preset[1]
+            if preset[2] is not None:
+                modes[preset[0]] = preset[2]
+    extract_files(project, {**files, **metadata}, remove=tuple(existing) if replace else (), modes=modes or None)
+
+
+def install_native_addon(project, archive, *, target=None, replace=False):
+    files, resolved = validate_native_addon(archive, target=target)
+    _write_native_addon(project, files, resolved, replace=replace)
+    return files
 
 
 def create_project(project, source=ROOT, *, include_runtime=True):
@@ -72,27 +185,60 @@ def server_config(source, port, *, max_players=2, route='mesh'):
     return config
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument('--project', type=Path, help='empty destination, or installed project with --sdk')
+    target.add_argument('--project', type=Path, help='empty destination, or installed project with --sdk or --native-addon')
     target.add_argument('--server-source', type=Path, help='print local server configuration for the pinned source')
-    parser.add_argument('--sdk', type=Path, help='add the extracted SDK to an existing project')
+    parser.add_argument('--sdk', type=Path, help='add the extracted SDK to the project')
+    parser.add_argument('--native-addon', type=Path, help='install a validated prebuilt native addon archive')
+    parser.add_argument('--native-target', choices=TARGETS, help='native archive target; defaults to the archive manifest')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--max-players', type=int, choices=range(2, 9), default=2)
     parser.add_argument('--route', choices=('mesh', 'relay'), default='mesh', help='initial topology for the local server')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.server_source:
-        if args.sdk:
-            parser.error('--sdk requires --project')
+        if args.sdk or args.native_addon or args.native_target:
+            parser.error('--sdk, --native-addon and --native-target require --project')
         print(json.dumps(server_config(args.server_source, args.port, max_players=args.max_players, route=args.route), indent=2))
-    elif args.sdk:
-        if not (args.project / 'project.godot').is_file():
-            raise ValueError('install the example project before adding the SDK')
-        install_sdk(args.project, args.sdk)
-    else:
-        create_project(args.project)
+        return
+    if args.native_target and args.native_addon is None:
+        parser.error('--native-target requires --native-addon')
+    project = args.project
+    if project.exists() and not project.is_dir():
+        raise ValueError('destination must be an empty directory')
+    existing_project = project.is_dir() and any(project.iterdir())
+    if existing_project:
+        if not (project / 'project.godot').is_file():
+            raise ValueError('destination must be an empty directory')
+        if not args.sdk and args.native_addon is None:
+            raise ValueError('destination must be an empty directory')
+        if args.sdk:
+            _sdk_source(args.sdk)
+            _sdk_destination(project)
+        if args.native_addon:
+            files, resolved = validate_native_addon(args.native_addon, target=args.native_target)
+            _write_native_addon(project, files, resolved, replace=True)
+        if args.sdk:
+            install_sdk(project, args.sdk)
+        return
+    files = resolved = None
+    if args.native_addon:
+        _check_symlink_components(project, Path('project.godot'))
+        files, resolved = validate_native_addon(args.native_addon, target=args.native_target)
+    if args.sdk:
+        _sdk_source(args.sdk)
+        _sdk_destination(project)
+    create_project(project, include_runtime=args.native_addon is None)
+    if args.native_addon:
+        _write_native_addon(project, files, resolved, replace=False)
+    if args.sdk:
+        install_sdk(project, args.sdk)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print(f'Example project setup failed: {error}', file=sys.stderr)
+        raise SystemExit(1) from error
