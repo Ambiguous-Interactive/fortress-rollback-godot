@@ -70,8 +70,9 @@ The guide separates supported behavior from the remaining physical-departure and
 Hot join and session reactivation remain unavailable; see [supported features](./docs/supported.md#explicit-exclusions).
 
 For an addon-only install, [build and verify a candidate archive](./docs/package.md).
-The optional native candidate installs a validated prebuilt archive into a clean
-example project through [the native setup guide](./experiments/gdextension/README.md#install-and-use).
+A desktop or Web native archive installs into a clean example project through
+[the native setup guide](./experiments/gdextension/README.md#install-and-use);
+mobile simulator archives follow the platform qualification flow there.
 
 The [supported features](./docs/supported.md) page separates the default GDScript
 addon from the optional native candidate and states the supported Godot versions,

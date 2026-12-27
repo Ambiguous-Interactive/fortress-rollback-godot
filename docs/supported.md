@@ -85,16 +85,18 @@ SDK installed; a game that uses them supplies the SDK objects described in
 
 The native candidate links the pinned Fortress revision through GDExtension.
 Game simulation, input encoding and complete snapshots stay in GDScript. The
-candidate is opt-in: the default GDScript addon above remains the production
-path until the replacement gates and default switch finish. The authoritative
+candidate is opt-in: the default GDScript addon above remains the default
+backend until the replacement gates and default switch finish. The authoritative
 scope, archive digests and pending gates are in the
 [native launch contract](native-launch-contract.md); the API is in the
 [native migration contract](native-backend-migration.md).
 
-Install a prebuilt archive with the validated clean-project installer described
-in [Native setup](../experiments/gdextension/README.md#install-and-use). The
+Install a prebuilt desktop or Web archive into a clean example project with the
+validated installer described in
+[Native setup](../experiments/gdextension/README.md#install-and-use). The
 installer validates the runtime snapshot, attribution, target and host
-architecture before writing.
+architecture before writing. Android emulator and iOS Simulator archives use the
+platform qualification flow in the same guide.
 
 ### Qualified candidate scope
 
@@ -102,7 +104,7 @@ architecture before writing.
 | --- | --- |
 | Engine pins | Godot 4.3 and Godot 4.7.2 |
 | Hosted targets | Linux x86_64, Windows x86_64, Apple Silicon macOS (universal archive; Intel execution not qualified), Android emulator, iOS Simulator, and single-threaded Web on both pins |
-| Browsers | Chromium 156.0.8078.4, Firefox 157.0, Playwright WebKit 27.2, Chromium/Firefox, Chromium/WebKit and Firefox/WebKit on Linux at both pins |
+| Browsers | Chromium 156.0.8078.4, Firefox 157.0, Playwright WebKit 27.2 (Playwright 1.64.1), Chromium/Firefox, Chromium/WebKit and Firefox/WebKit on Linux at both pins |
 | Rooms | 2, 4 and 8 seats on direct mesh and forced relay, plus four-seat startup fallback, closed direct link, recovery and overlapping replacement across all six browser profiles |
 | Driver | `FortressDriver.configure_native`, ordered save/load/simulate callbacks, four bytes per slot, fixed 2–8 slots, zero input delay, upstream default prediction window, shared endpoint layouts on Linux |
 | Local sync test | `configure_native_sync_test` with 2–8 local slots, four-byte rows, zero delay and check distance two |
@@ -138,15 +140,16 @@ work, so a reader can tell an unfinished feature from an unsupported one.
 | Native backend as the default driver; published native release | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44) |
 | Native replay, spectator, coordinated drop, runtime delay changes and diagnostic replacements | [#45](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/45), [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47), [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48), [#46](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/46), [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444) |
 | Physical signed Android and iOS exports | [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
-| Physical Safari and Apple devices | [#457](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/457) |
+| Physical Safari on Apple devices | [#457](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/457) |
 | Live SignalFish spectator networking, identity and routing | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47) |
 | Redundant spectator hosts and failover | [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) |
 | Hot join and session reactivation | [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50) |
 | Automatic coordinator takeover during peer drop | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Transparent reconnect after a disconnect | [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38) |
 | Native in-place ICE restart and established-route ICE failure observation | [#638](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638), [#612](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/612) |
-| Native room modes outside the qualified matrix, including physical relay expiry timing | [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38), [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75) |
-| Legacy Godot and upstream Rust wire compatibility | [#30](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/30) |
+| Native live relay congestion, asymmetric sustained-load routes and room modes outside the qualified matrix | [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38), [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75) |
+| Natural-expiry native relay timing investigations | [#498](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/498), [#542](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/542), [#561](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561) |
+| Mixed legacy Godot and upstream Rust wire compatibility | [#30](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/30) |
 | Legacy GDScript addon Firefox, WebKit and mixed-browser release qualification | [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39) |
 | Legacy GDScript addon macOS and Windows release evidence | [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44) |
 | Upstream parity for the excluded features | [#13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13) |
