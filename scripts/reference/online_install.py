@@ -60,6 +60,8 @@ def _sdk_source(sdk):
 
 
 def _sdk_destination(project):
+    if _is_link(Path(project)):
+        raise ValueError('SDK installation path follows a symlink or junction: project root')
     current = Path(project)
     for part in ('addons', 'signal_fish'):
         current = current / part

@@ -169,6 +169,22 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertTrue(link.is_symlink())
 
     @unittest.skipIf(os.name == 'nt', 'symlink permissions differ on Windows')
+    def test_sdk_refuses_symlinked_project_root(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sdk = make_sdk(root)
+            real = root / 'real'
+            real.mkdir()
+            project = root / 'linked-project'
+            project.symlink_to(real, target_is_directory=True)
+            result = subprocess.run([sys.executable, str(CLI), '--project', str(project), '--sdk', str(sdk)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('symlink', result.stderr)
+            self.assertEqual(list(real.iterdir()), [])
+            self.assertTrue(project.is_symlink())
+
+    @unittest.skipIf(os.name == 'nt', 'symlink permissions differ on Windows')
     def test_sdk_refuses_symlinked_destination_components(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
