@@ -53,10 +53,12 @@
   destination directory. Web preset installation now forces thread support off
   too, SDK destination components reject symlinks, and both paths have controls.
   The README now tells upgrades to omit `--sdk` when the SDK already exists.
-- The third OpenAI review on `8f0c9d77` found that `--sdk` still followed a
-  symlinked project root during fresh creation; `_sdk_destination` now rejects a
-  direct symlinked or junction project root before creating project files, with
-  `test_sdk_refuses_symlinked_project_root` proving the target stays empty.
+- The third OpenAI review on `8f0c9d77` found that `--sdk` followed a
+  symlinked project root and then a symlinked ancestor. `_sdk_destination` now
+  uses the shared `_check_symlink_components` preflight for every existing
+  project component split by `addons/signal_fish`, and
+  `test_sdk_refuses_symlinked_project_root_and_ancestors` proves both targets
+  stay empty.
 - Local evidence covers the Web archive on Linux ARM64. Hosted qualification matrix
   and physical devices/signing remain #444/#452; default switch and Safari remain
   #444/#457; release candidate packaging remains #44.

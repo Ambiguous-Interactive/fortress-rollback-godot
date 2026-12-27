@@ -15,7 +15,6 @@ if str(NATIVE) not in sys.path:
 from export import ARCH, HOST  # noqa: E402
 from native_archive import (  # noqa: E402
     _check_symlink_components,
-    _is_link,
     _manifest_sections,
     _validate_target_libraries,
     extract_files,
@@ -60,14 +59,9 @@ def _sdk_source(sdk):
 
 
 def _sdk_destination(project):
-    if _is_link(Path(project)):
-        raise ValueError('SDK installation path follows a symlink or junction: project root')
-    current = Path(project)
-    for part in ('addons', 'signal_fish'):
-        current = current / part
-        if _is_link(current):
-            raise ValueError('SDK installation path follows a symlink or junction: addons/signal_fish')
-    destination = Path(project) / 'addons/signal_fish'
+    relative = Path('addons/signal_fish')
+    _check_symlink_components(Path(project), relative)
+    destination = Path(project) / relative
     if os.path.lexists(destination):
         raise ValueError('SDK destination already exists: addons/signal_fish')
     return destination
