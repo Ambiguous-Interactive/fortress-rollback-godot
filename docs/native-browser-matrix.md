@@ -840,16 +840,20 @@ WebSocket and WebRTC channel to close.
 
 Godot's `ERROR: Method/function failed. Returning: ERR_UNAVAILABLE` read is
 accepted only in `close_diagnostics` with `accepted: true`, `phase` equal to
-`physical channel close`, `initiator: true`, a `target_uuid` equal to the
-reciprocal peer, and `closed_channel_state: 1`. That page must be the one that
-issued `close_link` for the recovery room, and the room must pass its close,
-recovery and history checks. The production wrapper continued only after its
-empty-buffer, non-local source UUID and absent-peer guards held; a guard
-failure would have ended the session before this audit. That guard proof is
-indirect: the receipt records the room pass, not the guard values. A failed
-room keeps the diagnostic with `accepted: false` and without the target or
-channel fields. The line stays fatal in another phase, on another page or
-with another text.
+`physical channel close`, the exact engine text, and one endpoint role set:
+`initiator: true, recipient: false` on the page that issued `close_link`, or
+`initiator: false, recipient: true` on the peer whose channel was closed.
+`target_index` and `target_uuid` must name the other endpoint of that injected
+pair, and `closed_channel_state: 1` is read from the initiating page's pre-close
+channel record. The diagnostic page must belong to a pair in
+`recoveryEvidence.pairs`, and the room must pass its close, recovery and
+history checks. The production wrapper continued only after its empty-buffer,
+non-local source UUID and absent-peer guards held; a guard failure would have
+ended the session before this audit. That guard proof is indirect: the receipt
+records the room pass, not the guard values. A failed room keeps the diagnostic
+with `accepted: false` and without the target or channel fields. The line stays
+fatal in another phase, on a page outside the injected pair, or with another
+text.
 
 For `mesh-recovery:4`, require one replacement for seats 0 and 1. For
 `mesh-recovery-overlap:4`, require replacements for seats 0 and 1 and seats
@@ -901,14 +905,19 @@ unzip -p "$zip" "native-online/$log" | node -e '
     assert.equal(diagnostic.accepted, true, "the engine read was accepted during recovery");
     assert.equal(diagnostic.text, "ERROR: Method/function failed. Returning: ERR_UNAVAILABLE");
     assert.equal(diagnostic.phase, "physical channel close", "the engine read belongs to the injected close");
-    assert.equal(diagnostic.initiator, true, "the diagnostic belongs to the closing page");
+    assert.equal(typeof diagnostic.initiator, "boolean", "the diagnostic records the initiating endpoint role");
+    assert.equal(typeof diagnostic.recipient, "boolean", "the diagnostic records the reciprocal endpoint role");
+    assert.equal(diagnostic.initiator !== diagnostic.recipient, true, "the diagnostic belongs to one endpoint role");
     assert.equal(diagnostic.closed_channel_state, 1, "the target channel was open before the close");
     assert.ok(recoveryEvidence, "accepted diagnostics belong to a recovery room");
-    assert.ok(recoveryEvidence.pairs.some(({ slots: [closer] }) => closer === diagnostic.index),
-      "the diagnostic page initiated an injected close");
-    assert.equal(diagnostic.target_index, recoveryEvidence.targets[diagnostic.index],
-      "the diagnostic names the planned reciprocal page");
-    assert.equal(diagnostic.target_uuid, direct[recoveryEvidence.targets[diagnostic.index]].uuid,
+    const pair = recoveryEvidence.pairs.find(({ slots }) => slots.includes(diagnostic.index));
+    assert.ok(pair, "the diagnostic page belongs to an injected pair");
+    const [closer, recipient] = pair.slots;
+    assert.equal(diagnostic.initiator, diagnostic.index === closer, "initiator marks the closing page");
+    assert.equal(diagnostic.recipient, diagnostic.index === recipient, "recipient marks the closed peer");
+    assert.equal(diagnostic.target_index, diagnostic.index === closer ? recipient : closer,
+      "the diagnostic names the other endpoint of the injected pair");
+    assert.equal(diagnostic.target_uuid, direct[diagnostic.target_index].uuid,
       "the diagnostic names the reciprocal peer");
   }
   if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
