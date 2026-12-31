@@ -60,6 +60,16 @@ godot --path . res://examples/peer/peer.tscn
 Move players with WASD and the arrow keys. Toggle packet loss, reordering or a
 partition to observe prediction stalls and recovery. Delivery runs in process.
 
+Create a clean Godot project containing the runtime addon plus the offline,
+integration and peer examples, then open it in Godot:
+
+```sh
+python3 scripts/reference/clean_project.py --project /path/to/new-project
+```
+
+The project opens on the offline sync-test. Pass `--addon-archive` to stage a
+built [addon candidate](./docs/package.md) from the same checkout instead.
+
 Try the [delayed spectator example](./docs/spectators.md) to watch a corrected host
 stream while the host keeps playing. Press P to pause and catch up the viewer.
 Delivery runs in process; live spectator networking remains planned.

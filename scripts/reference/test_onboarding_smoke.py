@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -13,6 +15,8 @@ from unittest import mock
 import onboarding_smoke
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from package_addon import build_archive  # noqa: E402
 GODOT: Path | None = None
 
 
@@ -96,6 +100,22 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": f"{self.root}{os.pathsep}{os.environ.get('PATH', '')}"}):
             report = onboarding_smoke.run(ROOT, engine.name)
         self.assertTrue(report["passed"])
+
+    def test_archive_backed_clean_project_reports_archive_digest(self) -> None:
+        archive = self.root / "fortress-addon-candidate.tar"
+        build_archive(ROOT, archive)
+        report = onboarding_smoke.run(ROOT, fake_engine(self.root), archive=archive)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["files"], 132)
+        self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    def test_bad_archive_fails_before_engine_runs_and_invalidates_receipt(self) -> None:
+        archive = self.root / "bad.tar"
+        archive.write_bytes(b"not a tar archive")
+        receipt = self.root / "bad.json"
+        with self.assertRaisesRegex(ValueError, "addon archive"):
+            onboarding_smoke.run(ROOT, fake_engine(self.root), output=receipt, archive=archive)
+        self.assertFalse(json.loads(receipt.read_text(encoding="utf-8"))["passed"])
 
     def test_product_scorecard_target_preinvalidates_both_receipts(self) -> None:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")

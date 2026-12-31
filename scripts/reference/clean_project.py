@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Create a clean project with the runtime addon and the local examples."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tarfile
+
+ROOT = Path(__file__).resolve().parents[2]
+for _path in (Path(__file__).resolve().parent, ROOT / "scripts"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+from package_addon import snapshot  # noqa: E402
+
+EXAMPLES = ("offline", "integration", "peer")
+PROJECT = """config_version=5
+
+[application]
+config/name="Fortress Rollback Example Project"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+run/main_scene="res://examples/offline/offline.tscn"
+
+[physics]
+physics_ticks_per_second=60
+common/physics_interpolation=false
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+"""
+
+
+def _is_link(path: Path) -> bool:
+    isjunction = getattr(os.path, "isjunction", None)
+    return path.is_symlink() or bool(isjunction is not None and isjunction(path))
+
+
+def _check_destination(project: Path) -> Path:
+    destination = Path(os.path.abspath(project))
+    current = Path(destination.anchor)
+    for part in destination.parts[1:]:
+        current = current / part
+        if _is_link(current):
+            raise ValueError(f"project path must not contain symlinks or junctions: {project}")
+    if destination.exists():
+        if not destination.is_dir():
+            raise ValueError("destination must be an empty directory")
+        if any(destination.iterdir()):
+            raise ValueError("destination must be an empty directory")
+    return destination
+
+
+def _archive_files(archive: Path, expected: dict[str, bytes]) -> dict[str, bytes]:
+    try:
+        with tarfile.open(archive) as package:
+            members = package.getmembers()
+            if [member.name for member in members] != list(expected):
+                raise ValueError("addon archive differs from the checkout runtime files")
+            files: dict[str, bytes] = {}
+            for member in members:
+                if not member.isfile():
+                    raise ValueError(f"addon archive contains a nonregular entry: {member.name}")
+                extracted = package.extractfile(member)
+                data = extracted.read() if extracted is not None else None
+                if data != expected[member.name]:
+                    raise ValueError(f"addon archive differs from the checkout runtime files: {member.name}")
+                files[member.name] = data
+            return files
+    except (OSError, tarfile.TarError) as error:
+        raise ValueError(f"addon archive is not readable: {archive}") from error
+
+
+def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int]:
+    """Write only runtime addon bytes, the local examples and a minimal project."""
+    source = Path(source).resolve()
+    destination = _check_destination(project)
+    runtime = snapshot(source)
+    if archive is not None:
+        runtime = _archive_files(Path(archive), runtime)
+    example_counts: dict[str, int] = {}
+    for name in EXAMPLES:
+        example = source / "examples" / name
+        if not example.is_dir():
+            raise ValueError(f"example directory missing: {example}")
+        example_counts[name] = sum(1 for path in example.rglob("*") if path.is_file())
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in sorted(runtime):
+        path = destination / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(runtime[name])
+    for name in EXAMPLES:
+        shutil.copytree(source / "examples" / name, destination / "examples" / name)
+    (destination / "project.godot").write_text(PROJECT, encoding="utf-8")
+    example_files = sum(example_counts.values())
+    return {
+        "runtime_files": len(runtime),
+        "example_files": example_files,
+        "files": len(runtime) + example_files + 1,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True, type=Path, help="empty destination directory")
+    parser.add_argument("--addon-archive", type=Path, help="candidate addon archive built from this checkout")
+    args = parser.parse_args(argv)
+    try:
+        report = stage_project(args.project, archive=args.addon_archive)
+    except (OSError, ValueError) as error:
+        print(f"Clean project setup failed: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

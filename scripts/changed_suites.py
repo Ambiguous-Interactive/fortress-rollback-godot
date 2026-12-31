@@ -39,7 +39,8 @@ REVIEWED_READERS = {
 }
 # These host programs run in distinct entry points. Keep launcher imports, setup, workflow, pins and unknown files broad.
 REFERENCE_TOOLS = {
-    "native_online_probe.py", "online_install.py", "owned_process.py", "ownership_probes.py", "signalfish_webrtc_probe.py",
+    "clean_project.py", "native_online_probe.py", "onboarding_smoke.py", "online_install.py", "owned_process.py",
+    "ownership_probes.py", "signalfish_webrtc_probe.py",
 }
 
 

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add a clean-project starter that stages the runtime addon and the offline, integration and peer examples, optionally from a built addon archive. [Package guide](docs/package.md)
+
 - Add `--native-addon` to the clean-project online installer to validate and install a prebuilt native addon archive with the example project. [Native setup](experiments/gdextension/README.md#install-and-use)
 
 - Add an opt-in native sync-test backend to the offline example when a compatible native addon is installed. [Offline guide](docs/offline-example.md)
