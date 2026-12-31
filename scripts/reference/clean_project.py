@@ -48,12 +48,10 @@ def _is_link(path: Path) -> bool:
 
 
 def _check_destination(project: Path) -> Path:
-    destination = Path(os.path.abspath(project))
-    current = Path(destination.anchor)
-    for part in destination.parts[1:]:
-        current = current / part
-        if _is_link(current):
-            raise ValueError(f"project path must not contain symlinks or junctions: {project}")
+    requested = Path(os.path.abspath(project))
+    if _is_link(requested):
+        raise ValueError(f"project path must not be a symlink or junction: {project}")
+    destination = requested.resolve()
     if destination.exists():
         if not destination.is_dir():
             raise ValueError("destination must be an empty directory")
@@ -117,7 +115,10 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
     archive_sha256 = None
     if archive is not None:
         runtime, archive_sha256 = _archive_files(Path(archive), runtime)
-    examples = {name: _example_files(source / "examples" / name) for name in EXAMPLES}
+    examples_root = source / "examples"
+    if _is_link(examples_root) or not examples_root.is_dir():
+        raise ValueError(f"examples directory missing or symlinked: {examples_root}")
+    examples = {name: _example_files(examples_root / name) for name in EXAMPLES}
     example_files = sum(len(files) for files in examples.values())
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent))

@@ -144,12 +144,12 @@ class CleanProjectTests(unittest.TestCase):
             clean_project.stage_project(link)
         self.assertEqual(list(real.iterdir()), [])
         self.assertTrue(link.is_symlink())
-        with self.assertRaisesRegex(ValueError, "symlink"):
-            clean_project.stage_project(link / "nested" / "game")
-        self.assertEqual(list(real.iterdir()), [])
+        resolved = link / "nested" / "game"
+        report = clean_project.stage_project(resolved)
+        self.assertTrue(report["files"] > 0)
+        self.assertTrue((real / "nested" / "game" / "project.godot").is_file())
 
-    @unittest.skipIf(os.name == "nt", "symlink permissions differ on Windows")
-    def test_example_symlink_is_rejected_before_writing(self) -> None:
+    def _copy_source(self) -> Path:
         source = self.root / "source"
         shutil.copytree(ROOT / "addons/fortress_rollback", source / "addons/fortress_rollback")
         for name in clean_project.EXAMPLES:
@@ -157,11 +157,32 @@ class CleanProjectTests(unittest.TestCase):
         (source / "docs/reference/licenses").mkdir(parents=True)
         shutil.copyfile(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", source / "docs/reference/licenses/fortress-LICENSE-MIT")
         shutil.copyfile(ROOT / "LICENSE", source / "LICENSE")
+        return source
+
+    @unittest.skipIf(os.name == "nt", "symlink permissions differ on Windows")
+    def test_example_symlink_is_rejected_before_writing(self) -> None:
+        source = self._copy_source()
         outside = self.root / "outside.gd"
         outside.write_text("outside\n", encoding="utf-8")
         (source / "examples/peer/escape.gd").symlink_to(outside)
         project = self.root / "game"
         with self.assertRaisesRegex(ValueError, "example contains a symlink"):
+            clean_project.stage_project(project, source=source)
+        self.assertFalse(project.exists())
+
+    @unittest.skipIf(os.name == "nt", "symlink permissions differ on Windows")
+    def test_symlinked_examples_parent_is_rejected_before_writing(self) -> None:
+        source = self.root / "source-parent-link"
+        shutil.copytree(ROOT / "addons/fortress_rollback", source / "addons/fortress_rollback")
+        (source / "docs/reference/licenses").mkdir(parents=True)
+        shutil.copyfile(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", source / "docs/reference/licenses/fortress-LICENSE-MIT")
+        shutil.copyfile(ROOT / "LICENSE", source / "LICENSE")
+        outside = self.root / "outside-examples"
+        for name in clean_project.EXAMPLES:
+            shutil.copytree(ROOT / "examples" / name, outside / name)
+        (source / "examples").symlink_to(outside, target_is_directory=True)
+        project = self.root / "game-parent-link"
+        with self.assertRaisesRegex(ValueError, "examples directory missing or symlinked"):
             clean_project.stage_project(project, source=source)
         self.assertFalse(project.exists())
 
