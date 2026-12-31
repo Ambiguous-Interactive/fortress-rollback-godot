@@ -51,11 +51,19 @@
   `--archive`) and advisories for bounded archive reads, example symlink
   rejection, atomic staging and missing test boundaries. All were fixed in the
   one fix round; follow-up tests pass and both pins re-passed archive smoke.
-- OpenAI Review on `f2c659f7` found that hashing the archive path after engine
-  execution could record a replacement archive's digest. The fix reads the
-  archive once into bounded memory, validates and hashes those exact bytes, and
-  returns `archive_sha256` from staging; a regression control replaces the
-  archive during the fake engine run and asserts the original digest remains.
+- OpenAI Review found archive digest replacement, corrupt-compression error
+  handling, over-strict ancestor symlink rejection (e.g. macOS `/tmp`), and a
+  symlinked `examples` parent. Fixed across `c111333a`, `2c560644`, `d9052944`:
+  validate and hash the same bounded archive bytes; convert compression/read
+  failures to validation errors; resolve destination ancestors while rejecting
+  a symlinked final destination and linked examples paths.
+- CodeRabbit found five issues: wrong script name in the journey guide,
+  unquoted Makefile `ARCHIVE`, unbounded expanded tar size/PAX headers,
+  unvalidated compressed stream trailer/truncation, and nested Windows
+  junctions in examples. Fixed in `592aece4` with expanded-size bounds,
+  complete stream consumption, `_is_link` before directory recursion, and
+  controls for corrupt/truncated gzip, expansion bombs, nested junctions,
+  system-symlink ancestors, and linked examples parents.
 - The feature is a local developer tool and release-receipt path; it changes no
   runtime addon behavior. Browser installation remains the native/online
   installer's responsibility.
