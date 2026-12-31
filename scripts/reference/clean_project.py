@@ -8,8 +8,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tarfile
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 for _path in (Path(__file__).resolve().parent, ROOT / "scripts"):
@@ -62,18 +64,34 @@ def _archive_files(archive: Path, expected: dict[str, bytes]) -> dict[str, bytes
             members = package.getmembers()
             if [member.name for member in members] != list(expected):
                 raise ValueError("addon archive differs from the checkout runtime files")
-            files: dict[str, bytes] = {}
             for member in members:
                 if not member.isfile():
                     raise ValueError(f"addon archive contains a nonregular entry: {member.name}")
                 extracted = package.extractfile(member)
-                data = extracted.read() if extracted is not None else None
-                if data != expected[member.name]:
+                wanted = expected[member.name]
+                data = extracted.read(len(wanted) + 1) if extracted is not None else None
+                if data != wanted:
                     raise ValueError(f"addon archive differs from the checkout runtime files: {member.name}")
-                files[member.name] = data
-            return files
+            return expected
     except (OSError, tarfile.TarError) as error:
         raise ValueError(f"addon archive is not readable: {archive}") from error
+
+
+def _example_files(example: Path) -> dict[str, bytes]:
+    if _is_link(example) or not example.is_dir():
+        raise ValueError(f"example directory missing: {example}")
+    files: dict[str, bytes] = {}
+    for path in sorted(example.rglob("*")):
+        relative = path.relative_to(example).as_posix()
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            raise ValueError(f"example contains a symlink: {relative}")
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"example contains a nonregular entry: {relative}")
+        files[relative] = path.read_bytes()
+    return files
 
 
 def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int]:
@@ -83,21 +101,28 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
     runtime = snapshot(source)
     if archive is not None:
         runtime = _archive_files(Path(archive), runtime)
-    example_counts: dict[str, int] = {}
-    for name in EXAMPLES:
-        example = source / "examples" / name
-        if not example.is_dir():
-            raise ValueError(f"example directory missing: {example}")
-        example_counts[name] = sum(1 for path in example.rglob("*") if path.is_file())
-    destination.mkdir(parents=True, exist_ok=True)
-    for name in sorted(runtime):
-        path = destination / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(runtime[name])
-    for name in EXAMPLES:
-        shutil.copytree(source / "examples" / name, destination / "examples" / name)
-    (destination / "project.godot").write_text(PROJECT, encoding="utf-8")
-    example_files = sum(example_counts.values())
+    examples = {name: _example_files(source / "examples" / name) for name in EXAMPLES}
+    example_files = sum(len(files) for files in examples.values())
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent))
+    try:
+        os.chmod(staging, 0o755)
+        for name in sorted(runtime):
+            path = staging / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(runtime[name])
+        for name, files in examples.items():
+            for relative, data in files.items():
+                path = staging / "examples" / name / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        (staging / "project.godot").write_text(PROJECT, encoding="utf-8")
+        if destination.exists():
+            destination.rmdir()
+        staging.rename(destination)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return {
         "runtime_files": len(runtime),
         "example_files": example_files,

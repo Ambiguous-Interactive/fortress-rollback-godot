@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -82,6 +83,12 @@ class CleanProjectTests(unittest.TestCase):
             for name, data in expected.items()
         ])
         cases["differs"] = changed
+        oversized = self.root / "oversized.tar"
+        self._write_tar(oversized, [
+            (name, data + b"x" * 1_000_000 if name == "addons/fortress_rollback/core/driver.gd" else data)
+            for name, data in expected.items()
+        ])
+        cases["oversized"] = oversized
         extra = self.root / "extra.tar"
         self._write_tar(extra, [(name, data) for name, data in expected.items()] + [("../escape.txt", b"escape")])
         cases["extra entry"] = extra
@@ -111,6 +118,11 @@ class CleanProjectTests(unittest.TestCase):
             clean_project.stage_project(project)
         self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
         self.assertEqual(sorted(path.name for path in project.iterdir()), ["keep.txt"])
+        file_destination = self.root / "file"
+        file_destination.write_text("keep", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "empty directory"):
+            clean_project.stage_project(file_destination)
+        self.assertEqual(file_destination.read_text(encoding="utf-8"), "keep")
         if os.name == "nt":
             return
         real = self.root / "real"
@@ -121,6 +133,26 @@ class CleanProjectTests(unittest.TestCase):
             clean_project.stage_project(link)
         self.assertEqual(list(real.iterdir()), [])
         self.assertTrue(link.is_symlink())
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            clean_project.stage_project(link / "nested" / "game")
+        self.assertEqual(list(real.iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "symlink permissions differ on Windows")
+    def test_example_symlink_is_rejected_before_writing(self) -> None:
+        source = self.root / "source"
+        shutil.copytree(ROOT / "addons/fortress_rollback", source / "addons/fortress_rollback")
+        for name in clean_project.EXAMPLES:
+            shutil.copytree(ROOT / "examples" / name, source / "examples" / name)
+        (source / "docs/reference/licenses").mkdir(parents=True)
+        shutil.copyfile(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", source / "docs/reference/licenses/fortress-LICENSE-MIT")
+        shutil.copyfile(ROOT / "LICENSE", source / "LICENSE")
+        outside = self.root / "outside.gd"
+        outside.write_text("outside\n", encoding="utf-8")
+        (source / "examples/peer/escape.gd").symlink_to(outside)
+        project = self.root / "game"
+        with self.assertRaisesRegex(ValueError, "example contains a symlink"):
+            clean_project.stage_project(project, source=source)
+        self.assertFalse(project.exists())
 
     def test_cli_stages_from_source_and_archive_and_rejects_nonempty_destination(self) -> None:
         project = self.root / "from-source"

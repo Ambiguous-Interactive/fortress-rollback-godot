@@ -48,7 +48,7 @@ observation, not a test threshold. Both pinned engines run the same smoke in
 the qualification matrix and the nightly model job. These are fresh-project
 acceptance checks, not replacements for the full unit suites.
 [`scripts/reference/clean_project.py`](../scripts/reference/clean_project.py)
-creates the same project for a developer. Add `--addon-archive <tar>` to
+creates the same project for a developer. Add `--archive <tar>` to
 `onboarding-smoke.py` or `ARCHIVE=<tar>` to `make onboarding-smoke` to stage a
 built addon archive instead of the source snapshot; the receipt records its
 SHA-256 and refuses an archive that differs from the checkout runtime files.

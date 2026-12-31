@@ -46,6 +46,11 @@
 
 ## Review and Limits
 
+- Fresh-context adversarial review found one documentation mismatch
+  (`onboarding-smoke.py` was documented with `--addon-archive` instead of
+  `--archive`) and advisories for bounded archive reads, example symlink
+  rejection, atomic staging and missing test boundaries. All were fixed in the
+  one fix round; follow-up tests pass and both pins re-passed archive smoke.
 - The feature is a local developer tool and release-receipt path; it changes no
   runtime addon behavior. Browser installation remains the native/online
   installer's responsibility.

@@ -79,6 +79,7 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.assertTrue(stored["passed"])
         self.assertEqual(stored["commands"], 2)
         self.assertNotIn("failure", stored)
+        self.assertNotIn("archive_sha256", stored)
 
     def test_engine_error_output_fails_closed(self) -> None:
         receipt = self.root / "error.json"
@@ -113,8 +114,16 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         archive = self.root / "bad.tar"
         archive.write_bytes(b"not a tar archive")
         receipt = self.root / "bad.json"
+        invoked = self.root / "engine-ran"
+        engine = self.root / "recording-engine"
+        engine.write_text(
+            f"#!/usr/bin/env python3\nfrom pathlib import Path\nPath({str(invoked)!r}).write_text('ran')\n",
+            encoding="utf-8",
+        )
+        engine.chmod(0o755)
         with self.assertRaisesRegex(ValueError, "addon archive"):
-            onboarding_smoke.run(ROOT, fake_engine(self.root), output=receipt, archive=archive)
+            onboarding_smoke.run(ROOT, engine, output=receipt, archive=archive)
+        self.assertFalse(invoked.exists())
         self.assertFalse(json.loads(receipt.read_text(encoding="utf-8"))["passed"])
 
     def test_product_scorecard_target_preinvalidates_both_receipts(self) -> None:
