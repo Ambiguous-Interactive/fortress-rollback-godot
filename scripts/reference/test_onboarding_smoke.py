@@ -110,6 +110,26 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.assertEqual(report["files"], 132)
         self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
+    def test_archive_receipt_digest_comes_from_staged_bytes_not_later_replacement(self) -> None:
+        archive = self.root / "fortress-addon-candidate.tar"
+        build_archive(ROOT, archive)
+        original_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        engine = self.root / "replace-archive-engine"
+        engine.write_text(
+            "#!/usr/bin/env python3\n"
+            "from pathlib import Path\n"
+            f"Path({str(archive)!r}).write_bytes(b'replaced after staging')\n"
+            "import sys\n"
+            "if '--editor' in sys.argv:\n"
+            "    print('import complete')\n"
+            "else:\n"
+            "    print('FORTRESS_ONBOARDING_OK engine=fake frames=30')\n",
+            encoding="utf-8",
+        )
+        engine.chmod(0o755)
+        report = onboarding_smoke.run(ROOT, engine, archive=archive)
+        self.assertEqual(report["archive_sha256"], original_digest)
+
     def test_bad_archive_fails_before_engine_runs_and_invalidates_receipt(self) -> None:
         archive = self.root / "bad.tar"
         archive.write_bytes(b"not a tar archive")

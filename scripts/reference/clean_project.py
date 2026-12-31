@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -58,9 +60,18 @@ def _check_destination(project: Path) -> Path:
     return destination
 
 
-def _archive_files(archive: Path, expected: dict[str, bytes]) -> dict[str, bytes]:
+def _archive_files(archive: Path, expected: dict[str, bytes]) -> tuple[dict[str, bytes], str]:
+    limit = 64 * 1024 * 1024
     try:
-        with tarfile.open(archive) as package:
+        with archive.open("rb") as stream:
+            data = stream.read(limit + 1)
+    except OSError as error:
+        raise ValueError(f"addon archive is not readable: {archive}") from error
+    if len(data) > limit:
+        raise ValueError(f"addon archive exceeds the {limit}-byte limit: {archive}")
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data)) as package:
             members = package.getmembers()
             if [member.name for member in members] != list(expected):
                 raise ValueError("addon archive differs from the checkout runtime files")
@@ -69,11 +80,11 @@ def _archive_files(archive: Path, expected: dict[str, bytes]) -> dict[str, bytes
                     raise ValueError(f"addon archive contains a nonregular entry: {member.name}")
                 extracted = package.extractfile(member)
                 wanted = expected[member.name]
-                data = extracted.read(len(wanted) + 1) if extracted is not None else None
-                if data != wanted:
+                member_data = extracted.read(len(wanted) + 1) if extracted is not None else None
+                if member_data != wanted:
                     raise ValueError(f"addon archive differs from the checkout runtime files: {member.name}")
-            return expected
-    except (OSError, tarfile.TarError) as error:
+            return expected, digest
+    except tarfile.TarError as error:
         raise ValueError(f"addon archive is not readable: {archive}") from error
 
 
@@ -94,13 +105,14 @@ def _example_files(example: Path) -> dict[str, bytes]:
     return files
 
 
-def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int]:
+def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int | str]:
     """Write only runtime addon bytes, the local examples and a minimal project."""
     source = Path(source).resolve()
     destination = _check_destination(project)
     runtime = snapshot(source)
+    archive_sha256 = None
     if archive is not None:
-        runtime = _archive_files(Path(archive), runtime)
+        runtime, archive_sha256 = _archive_files(Path(archive), runtime)
     examples = {name: _example_files(source / "examples" / name) for name in EXAMPLES}
     example_files = sum(len(files) for files in examples.values())
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -123,11 +135,14 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    return {
+    report: dict[str, int | str] = {
         "runtime_files": len(runtime),
         "example_files": example_files,
         "files": len(runtime) + example_files + 1,
     }
+    if archive_sha256 is not None:
+        report["archive_sha256"] = archive_sha256
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:

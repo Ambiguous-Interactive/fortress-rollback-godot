@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -136,7 +135,7 @@ func _advanced(path: String, node: Node) -> bool:
 """
 
 
-def stage_project(root: Path, project: Path, archive: Path | None = None) -> dict[str, int]:
+def stage_project(root: Path, project: Path, archive: Path | None = None) -> dict[str, int | str]:
     """Write runtime addon files, the three local examples, a minimal project and the smoke script."""
     staged = stage_clean_project(project, source=root, archive=archive)
     (project / "onboarding_smoke.gd").write_text(SMOKE_SCRIPT, encoding="utf-8")
@@ -201,8 +200,8 @@ def run(root: Path, godot: Path | str, output: Path | None = None, *, archive: P
                 "duration_ms": duration_ms,
                 "marker": MARKER_PREFIX,
             }
-            if archive is not None:
-                report["archive_sha256"] = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+            if "archive_sha256" in staged:
+                report["archive_sha256"] = staged["archive_sha256"]
             _write_receipt(output, report)
             return report
     except Exception as exc:

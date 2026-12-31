@@ -51,6 +51,11 @@
   `--archive`) and advisories for bounded archive reads, example symlink
   rejection, atomic staging and missing test boundaries. All were fixed in the
   one fix round; follow-up tests pass and both pins re-passed archive smoke.
+- OpenAI Review on `f2c659f7` found that hashing the archive path after engine
+  execution could record a replacement archive's digest. The fix reads the
+  archive once into bounded memory, validates and hashes those exact bytes, and
+  returns `archive_sha256` from staging; a regression control replaces the
+  archive during the fake engine run and asserts the original digest remains.
 - The feature is a local developer tool and release-receipt path; it changes no
   runtime addon behavior. Browser installation remains the native/online
   installer's responsibility.

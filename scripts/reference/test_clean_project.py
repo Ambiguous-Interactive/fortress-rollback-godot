@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -58,6 +59,7 @@ class CleanProjectTests(unittest.TestCase):
         project = self.root / "game"
         report = clean_project.stage_project(project, archive=archive)
         self.assertEqual(report["runtime_files"], len(built))
+        self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
         for name, data in built.items():
             self.assertEqual((project / name).read_bytes(), data, name)
 
@@ -171,7 +173,9 @@ class CleanProjectTests(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), report)
+        archive_report = json.loads(result.stdout)
+        self.assertEqual(archive_report.pop("archive_sha256"), hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertEqual(archive_report, report)
         result = subprocess.run([sys.executable, str(CLI), "--project", str(project)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertIn("empty directory", result.stderr)
