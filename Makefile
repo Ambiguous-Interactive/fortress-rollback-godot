@@ -52,7 +52,7 @@ check-journeys:
 
 ## Run the clean-project onboarding smoke on a pinned engine (ARCHIVE=tarname uses a built addon archive)
 onboarding-smoke:
-	$(PY) scripts/reference/onboarding_smoke.py --godot $(GODOT) $(if $(ARCHIVE),--archive $(ARCHIVE))
+	$(PY) scripts/reference/onboarding_smoke.py --godot $(GODOT) $(if $(ARCHIVE),--archive "$(ARCHIVE)")
 
 ## Refresh onboarding and hot-path scorecard receipts on a pinned engine
 product-scorecard:

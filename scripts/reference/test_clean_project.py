@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from unittest import mock
 import unittest
 
 import clean_project
@@ -79,44 +80,55 @@ class CleanProjectTests(unittest.TestCase):
 
     def test_changed_or_malformed_archive_fails_before_writing(self) -> None:
         expected = snapshot(ROOT)
-        cases = {}
+        cases: dict[str, tuple[Path, str]] = {}
         changed = self.root / "changed.tar"
         self._write_tar(changed, [
             (name, data + b"\n# changed\n" if name == "addons/fortress_rollback/core/driver.gd" else data)
             for name, data in expected.items()
         ])
-        cases["differs"] = changed
+        cases["differs"] = (changed, "differs from the checkout")
         oversized = self.root / "oversized.tar"
         self._write_tar(oversized, [
             (name, data + b"x" * 1_000_000 if name == "addons/fortress_rollback/core/driver.gd" else data)
             for name, data in expected.items()
         ])
-        cases["oversized"] = oversized
+        cases["oversized"] = (oversized, "expands beyond")
         extra = self.root / "extra.tar"
         self._write_tar(extra, [(name, data) for name, data in expected.items()] + [("../escape.txt", b"escape")])
-        cases["extra entry"] = extra
+        cases["extra entry"] = (extra, "differs from the checkout")
         symlink = self.root / "symlink.tar"
         self._write_tar(symlink, list(expected.items()), symlink=next(iter(expected)))
-        cases["nonregular"] = symlink
+        cases["nonregular"] = (symlink, "nonregular entry")
         missing_data = next(iter(expected))
         missing = self.root / "missing.tar"
         self._write_tar(missing, [(name, data) for name, data in expected.items() if name != missing_data])
-        cases["missing"] = missing
+        cases["missing"] = (missing, "differs from the checkout")
         unreadable = self.root / "unreadable.tar"
         unreadable.write_bytes(b"not a tar archive")
-        cases["unreadable"] = unreadable
+        cases["unreadable"] = (unreadable, "not readable")
         valid = self.root / "valid-for-gzip.tar"
-        built = build_archive(ROOT, valid)
-        self.assertTrue(built)
-        compressed = bytearray(gzip.compress(valid.read_bytes()))
+        build_archive(ROOT, valid)
+        raw = valid.read_bytes()
+        compressed = bytearray(gzip.compress(raw))
         compressed[len(compressed) // 2] ^= 0xFF
         corrupt_gzip = self.root / "corrupt.tar.gz"
         corrupt_gzip.write_bytes(bytes(compressed))
-        cases["corrupt gzip"] = corrupt_gzip
-        for label, archive in cases.items():
+        cases["corrupt gzip"] = (corrupt_gzip, "not readable")
+        bad_trailer = bytearray(gzip.compress(raw))
+        bad_trailer[-1] ^= 0xFF
+        corrupt_trailer = self.root / "trailer.tar.gz"
+        corrupt_trailer.write_bytes(bytes(bad_trailer))
+        cases["corrupt trailer"] = (corrupt_trailer, "not readable")
+        truncated = self.root / "truncated.tar.gz"
+        truncated.write_bytes(gzip.compress(raw)[:-4])
+        cases["truncated gzip"] = (truncated, "not readable")
+        bomb = self.root / "expanded-limit.tar.gz"
+        bomb.write_bytes(gzip.compress(b"0" * (2 * 1024 * 1024)))
+        cases["expanded limit"] = (bomb, "expands beyond")
+        for label, (archive, message) in cases.items():
             with self.subTest(label=label):
                 project = self.root / f"game-{label.replace(' ', '-')}"
-                with self.assertRaisesRegex(ValueError, "addon archive"):
+                with self.assertRaisesRegex(ValueError, message):
                     clean_project.stage_project(project, archive=archive)
                 self.assertFalse(project.exists())
 
@@ -168,6 +180,16 @@ class CleanProjectTests(unittest.TestCase):
         project = self.root / "game"
         with self.assertRaisesRegex(ValueError, "example contains a symlink"):
             clean_project.stage_project(project, source=source)
+        self.assertFalse(project.exists())
+
+    def test_nested_example_junction_is_rejected_before_writing(self) -> None:
+        source = self._copy_source()
+        nested = source / "examples/peer/nested"
+        nested.mkdir()
+        project = self.root / "game-junction"
+        with mock.patch.object(clean_project, "_is_link", side_effect=lambda path: Path(path) == nested):
+            with self.assertRaisesRegex(ValueError, "example contains a symlink or junction"):
+                clean_project.stage_project(project, source=source)
         self.assertFalse(project.exists())
 
     @unittest.skipIf(os.name == "nt", "symlink permissions differ on Windows")

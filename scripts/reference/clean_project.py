@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import bz2
+import gzip
 import hashlib
 import io
 import json
@@ -60,22 +62,53 @@ def _check_destination(project: Path) -> Path:
     return destination
 
 
+def _expanded_limit(expected: dict[str, bytes]) -> int:
+    return sum(512 + ((len(data) + 511) // 512) * 512 for data in expected.values()) + 64 * 1024
+
+
+def _expanded_archive(archive: Path, data: bytes, limit: int) -> bytes:
+    if data.startswith(b"\x1f\x8b"):
+        stream = gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb")
+    elif data.startswith(b"BZh"):
+        stream = bz2.BZ2File(io.BytesIO(data), mode="rb")
+    elif data.startswith(b"\xfd7zXZ\x00"):
+        stream = lzma.LZMAFile(io.BytesIO(data), mode="rb")
+    else:
+        if len(data) > limit:
+            raise ValueError(f"addon archive expands beyond the {limit}-byte limit: {archive}")
+        return data
+    chunks: list[bytes] = []
+    remaining = limit + 1
+    with stream:
+        while remaining > 0:
+            chunk = stream.read(min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    if remaining == 0:
+        raise ValueError(f"addon archive expands beyond the {limit}-byte limit: {archive}")
+    return b"".join(chunks)
+
+
 def _archive_files(archive: Path, expected: dict[str, bytes]) -> tuple[dict[str, bytes], str]:
-    limit = 64 * 1024 * 1024
+    compressed_limit = 64 * 1024 * 1024
     try:
         with archive.open("rb") as stream:
-            data = stream.read(limit + 1)
+            data = stream.read(compressed_limit + 1)
     except OSError as error:
         raise ValueError(f"addon archive is not readable: {archive}") from error
-    if len(data) > limit:
-        raise ValueError(f"addon archive exceeds the {limit}-byte limit: {archive}")
+    if len(data) > compressed_limit:
+        raise ValueError(f"addon archive exceeds the {compressed_limit}-byte limit: {archive}")
     digest = hashlib.sha256(data).hexdigest()
     try:
-        with tarfile.open(fileobj=io.BytesIO(data)) as package:
-            members = package.getmembers()
-            if [member.name for member in members] != list(expected):
-                raise ValueError("addon archive differs from the checkout runtime files")
-            for member in members:
+        expanded = _expanded_archive(archive, data, _expanded_limit(expected))
+        expected_names = list(expected)
+        with tarfile.open(fileobj=io.BytesIO(expanded)) as package:
+            index = 0
+            for member in package:
+                if index >= len(expected_names) or member.name != expected_names[index]:
+                    raise ValueError("addon archive differs from the checkout runtime files")
                 if not member.isfile():
                     raise ValueError(f"addon archive contains a nonregular entry: {member.name}")
                 extracted = package.extractfile(member)
@@ -83,6 +116,9 @@ def _archive_files(archive: Path, expected: dict[str, bytes]) -> tuple[dict[str,
                 member_data = extracted.read(len(wanted) + 1) if extracted is not None else None
                 if member_data != wanted:
                     raise ValueError(f"addon archive differs from the checkout runtime files: {member.name}")
+                index += 1
+            if index != len(expected_names):
+                raise ValueError("addon archive differs from the checkout runtime files")
             return expected, digest
     except ValueError:
         raise
@@ -96,9 +132,9 @@ def _example_files(example: Path) -> dict[str, bytes]:
     files: dict[str, bytes] = {}
     for path in sorted(example.rglob("*")):
         relative = path.relative_to(example).as_posix()
+        if _is_link(path):
+            raise ValueError(f"example contains a symlink or junction: {relative}")
         mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode):
-            raise ValueError(f"example contains a symlink: {relative}")
         if stat.S_ISDIR(mode):
             continue
         if not stat.S_ISREG(mode):
