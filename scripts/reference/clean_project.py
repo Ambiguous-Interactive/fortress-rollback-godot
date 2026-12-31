@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 for _path in (Path(__file__).resolve().parent, ROOT / "scripts"):
@@ -84,7 +86,9 @@ def _archive_files(archive: Path, expected: dict[str, bytes]) -> tuple[dict[str,
                 if member_data != wanted:
                     raise ValueError(f"addon archive differs from the checkout runtime files: {member.name}")
             return expected, digest
-    except tarfile.TarError as error:
+    except ValueError:
+        raise
+    except (OSError, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, UnicodeError) as error:
         raise ValueError(f"addon archive is not readable: {archive}") from error
 
 

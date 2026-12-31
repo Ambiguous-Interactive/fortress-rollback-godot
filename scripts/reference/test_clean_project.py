@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -104,6 +105,14 @@ class CleanProjectTests(unittest.TestCase):
         unreadable = self.root / "unreadable.tar"
         unreadable.write_bytes(b"not a tar archive")
         cases["unreadable"] = unreadable
+        valid = self.root / "valid-for-gzip.tar"
+        built = build_archive(ROOT, valid)
+        self.assertTrue(built)
+        compressed = bytearray(gzip.compress(valid.read_bytes()))
+        compressed[len(compressed) // 2] ^= 0xFF
+        corrupt_gzip = self.root / "corrupt.tar.gz"
+        corrupt_gzip.write_bytes(bytes(compressed))
+        cases["corrupt gzip"] = corrupt_gzip
         for label, archive in cases.items():
             with self.subTest(label=label):
                 project = self.root / f"game-{label.replace(' ', '-')}"
