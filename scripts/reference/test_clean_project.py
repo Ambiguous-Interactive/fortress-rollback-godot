@@ -64,6 +64,18 @@ class CleanProjectTests(unittest.TestCase):
         for directory in ("tests", "scripts", "addons/fortress_native", ".cache"):
             self.assertFalse((project / directory).exists())
 
+    def test_main_scene_option_selects_online_and_rejects_unstaged_scene(self) -> None:
+        project = self.root / "online-game"
+        clean_project.stage_project(project, main_scene="res://examples/online/online.tscn")
+        text = (project / "project.godot").read_text(encoding="utf-8")
+        self.assertIn('run/main_scene="res://examples/online/online.tscn"', text)
+        self.assertTrue((project / "export_presets.cfg").is_file())
+        rejected = self.root / "bad-game"
+        for scene in ("res://examples/missing/missing.tscn", "res://../../outside.tscn", "res://examples/offline/../online/online.tscn", ""):
+            with self.subTest(scene=scene), self.assertRaisesRegex(ValueError, "main scene must be a staged example scene"):
+                clean_project.stage_project(rejected, main_scene=scene)
+            self.assertFalse(rejected.exists())
+
     def test_archive_stages_identical_runtime_bytes_and_is_reported(self) -> None:
         archive = self.root / "fortress-addon-candidate.tar"
         built = build_archive(ROOT, archive)
@@ -240,6 +252,15 @@ class CleanProjectTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(CLI), "--project", str(project)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertIn("empty directory", result.stderr)
+        online_cli = self.root / "from-cli-online"
+        result = subprocess.run(
+            [sys.executable, str(CLI), "--project", str(online_cli), "--main-scene", "res://examples/online/online.tscn"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('run/main_scene="res://examples/online/online.tscn"', (online_cli / "project.godot").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

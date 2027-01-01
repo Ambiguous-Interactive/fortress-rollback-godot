@@ -67,8 +67,8 @@ them.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 157 | 5104 ms |
-| Godot 4.7.2 | 2 | 107 | 157 | 3740 ms |
+| Godot 4.3 | 2 | 107 | 157 | 5046 ms |
+| Godot 4.7.2 | 2 | 107 | 157 | 3605 ms |
 
 The durations above were measured on 2027-01-01 in the devcontainer; they are
 host-specific observations, not a CI threshold.

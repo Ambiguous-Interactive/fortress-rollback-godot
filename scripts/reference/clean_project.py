@@ -25,14 +25,16 @@ for _path in (Path(__file__).resolve().parent, ROOT / "scripts"):
         sys.path.insert(0, str(_path))
 
 from package_addon import snapshot  # noqa: E402
+from web_export_preset import WEB_EXPORT_PRESET  # noqa: E402
 
 EXAMPLES = ("offline", "integration", "peer", "spectator", "online")
+DEFAULT_MAIN_SCENE = "res://examples/offline/offline.tscn"
 PROJECT = """config_version=5
 
 [application]
 config/name="Fortress Rollback Example Project"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-run/main_scene="res://examples/offline/offline.tscn"
+run/main_scene="{main_scene}"
 
 [physics]
 physics_ticks_per_second=60
@@ -41,17 +43,6 @@ common/physics_interpolation=false
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-"""
-WEB_EXPORT_PRESET = """[preset.0]
-name="Web"
-platform="Web"
-runnable=true
-export_filter="all_resources"
-include_filter=""
-exclude_filter=""
-[preset.0.options]
-variant/extensions_support=false
-variant/thread_support=false
 """
 
 
@@ -154,7 +145,13 @@ def _example_files(example: Path) -> dict[str, bytes]:
     return files
 
 
-def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int | str]:
+def stage_project(
+    project: Path,
+    *,
+    source: Path = ROOT,
+    archive: Path | None = None,
+    main_scene: str = DEFAULT_MAIN_SCENE,
+) -> dict[str, int | str]:
     """Write only runtime addon bytes, the local examples and a minimal Web-exportable project."""
     source = Path(source).resolve()
     destination = _check_destination(project)
@@ -166,6 +163,11 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
     if _is_link(examples_root) or not examples_root.is_dir():
         raise ValueError(f"examples directory missing or symlinked: {examples_root}")
     examples = {name: _example_files(examples_root / name) for name in EXAMPLES}
+    if not isinstance(main_scene, str) or not main_scene.startswith("res://examples/") or not main_scene.endswith(".tscn"):
+        raise ValueError(f"main scene must be a staged example scene: {main_scene}")
+    example, _, relative = main_scene.removeprefix("res://examples/").partition("/")
+    if example not in examples or relative not in examples[example]:
+        raise ValueError(f"main scene must be a staged example scene: {main_scene}")
     example_files = sum(len(files) for files in examples.values())
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent))
@@ -176,11 +178,11 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(runtime[name])
         for name, files in examples.items():
-            for relative, data in files.items():
-                path = staging / "examples" / name / relative
+            for relative_path, data in files.items():
+                path = staging / "examples" / name / relative_path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
-        (staging / "project.godot").write_text(PROJECT, encoding="utf-8")
+        (staging / "project.godot").write_text(PROJECT.format(main_scene=main_scene), encoding="utf-8")
         (staging / "export_presets.cfg").write_text(WEB_EXPORT_PRESET, encoding="utf-8")
         if destination.exists():
             destination.rmdir()
@@ -202,9 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, type=Path, help="empty destination directory")
     parser.add_argument("--addon-archive", type=Path, help="candidate addon archive built from this checkout")
+    parser.add_argument("--main-scene", default=DEFAULT_MAIN_SCENE, help="staged example scene the project opens")
     args = parser.parse_args(argv)
     try:
-        report = stage_project(args.project, archive=args.addon_archive)
+        report = stage_project(args.project, archive=args.addon_archive, main_scene=args.main_scene)
     except (OSError, ValueError) as error:
         print(f"Clean project setup failed: {error}", file=sys.stderr)
         return 1

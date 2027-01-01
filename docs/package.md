@@ -53,10 +53,11 @@ python3 scripts/reference/clean_project.py --project /path/to/new-project \
 The command refuses a nonempty destination and checks that the archive matches
 the checkout runtime files before writing. It writes only runtime addon files,
 the five examples (offline, integration, peer, spectator and online), a minimal
-project and a production Web export preset. The project can export the online
-scene directly after installing the pinned SDK. The online scene opens with
-SignalFish installation guidance; its replay and diagnostic viewers need no
-server or SDK.
+project and a production Web export preset. The project opens the offline
+sync-test by default. Pass `--main-scene res://examples/online/online.tscn` to
+open and export the online example after installing the pinned SDK. The online
+scene opens with SignalFish installation guidance; its replay and diagnostic
+viewers need no server or SDK.
 
 ## Verify a candidate locally
 

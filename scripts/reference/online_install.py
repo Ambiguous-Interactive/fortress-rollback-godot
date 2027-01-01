@@ -15,7 +15,7 @@ import unicodedata
 import zlib
 from pathlib import Path
 import fetch
-from clean_project import WEB_EXPORT_PRESET as PRESET
+from web_export_preset import WEB_EXPORT_PRESET as PRESET
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / 'experiments/gdextension'
