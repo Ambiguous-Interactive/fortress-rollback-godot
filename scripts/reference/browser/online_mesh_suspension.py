@@ -100,12 +100,9 @@ def _validate_gap(evidence, before, during):
 
 def _covers_snapshot(first, count, snapshots, fence):
     latest = max(snapshots, default=-1)
-    post_fence = range(max(first, fence + 1), first + count)
-    if not post_fence:
-        return False
     if latest <= fence:
-        return True
-    return any(frame < latest for frame in post_fence)
+        return False
+    return any(frame < latest for frame in range(max(first, fence + 1), first + count))
 
 
 def stage_retained_checkpoints(previous, fence, confirmed, ceiling):
@@ -243,7 +240,8 @@ def validate_suspended_mesh(result, *, silent):
                 require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
             available = stage_retained_checkpoints(previous, fence, confirmed, phase['snapshot_ceiling'])
-            require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= min(4, len(available)),
+            require((phase is start or bool(available))
+                    and sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= min(4, len(available)),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
             previous = confirmed

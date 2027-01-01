@@ -614,6 +614,7 @@ func _process(_delta: float) -> void:
 		"relay_pending": lobby.game_match.relay.status().pending_packets,
 		"frame": current,
 		"confirmed": confirmed,
+		"pending_rollback_frame": lobby.game_match.peer.status().pending_rollback_frame,
 		"failure": lobby.game_match.failure,
 		"inputs": inputs,
 		"snapshots": published_snapshots,

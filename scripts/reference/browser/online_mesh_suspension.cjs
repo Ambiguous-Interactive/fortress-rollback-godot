@@ -10,6 +10,11 @@ const SUSPENSION_WAIT_FLOOR_MS = 4000;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
 const SUSPENSION_WAIT_CAP_MS = 30000;
 
+// Mirror online_bridge.gd snapshot retention: dense below 256, then every 16 frames.
+function retainedCheckpointAtOrAfter(frame) {
+  return frame < 256 ? frame : Math.ceil(frame / 16) * 16;
+}
+
 // Value: protects the relay-confirmation wait from a fixed wall-clock assumption; fails_when
 // the bound ignores the page's measured confirmation gap or the suspension's own gap.
 // A confirmation after the pause waits at most the pause plus the page's pre-pause gap; one
@@ -39,6 +44,7 @@ function waitForConfirmedRestoredRoute(expected) {
   const active = state.mesh_observation.relay_peers;
   const { direct, relay } = window.fortressWideMesh.suspension.after();
   const ready = state.state === 'playing' && state.confirmed >= expected.frontier
+    && state.snapshot_ceiling >= expected.checkpoint
     && state.host_now_us >= expected.hostTime
     && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
     && expected.direct.every(slot => slot in direct)
@@ -51,6 +57,7 @@ function waitForConfirmedRestoredRoute(expected) {
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFenceSnapshots }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
+  const checkpointAtOrAfter = frame => frame < 256 ? frame : Math.ceil(frame / 16) * 16;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
   if (Object.values(originals).some(channel => channel?.readyState !== 'open' || channel.ordered || channel.maxPacketLifeTime !== 1))
     throw new Error('original unreliable channels must be open before suspension');
@@ -155,7 +162,10 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFe
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1 && row.latestCommonInput > cut);
+      const checkpoint = checkpointAtOrAfter(cut + 2);
+      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1
+        && row.latestCommonInput > cut
+        && Math.max(-1, ...Object.keys(row.state.snapshots).map(Number)) >= checkpoint);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -249,6 +259,7 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const after = await all(async (page, index) => {
     const handle = await wait(page, waitForConfirmedRestoredRoute, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), {
       frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
+      checkpoint: retainedCheckpointAtOrAfter(restored[index] + 2),
       hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
       direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot),
     });
@@ -289,4 +300,5 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
 }
 
 module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
-  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS, SUSPENSION_WAIT_CAP_MS };
+  retainedCheckpointAtOrAfter, INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS,
+  SUSPENSION_WAIT_CAP_MS };

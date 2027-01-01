@@ -1060,6 +1060,7 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             validate_wide_mesh(foreign_stage_packet, 4, role='healthy')
         pending_ceiling = copy.deepcopy(long)
         for peer in pending_ceiling['after']:
+            peer['pending_rollback_frame'] = 200
             peer['snapshot_ceiling'] = 200
             peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) <= 200}
         self.assertEqual(validate_wide_mesh(pending_ceiling, 4, role='healthy'), 812)
@@ -1130,13 +1131,13 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
     # seam=shared checkpoint windows
     def test_long_room_repair_and_suspension_windows_follow_producer_retention(self):
         from browser.online_mesh_suspension import _covers_snapshot, stage_retained_checkpoints
-        from browser.online_turn_mesh import repair_window_checkpoints
+        from browser.online_turn_mesh import repair_checkpoint
         from online_example_probe import validate_observed_snapshots
-        self.assertEqual(repair_window_checkpoints(250, 1000), [251, 252, 253, 254, 255, 256])
-        self.assertEqual(repair_window_checkpoints(255, 1000), [256])
-        self.assertEqual(repair_window_checkpoints(256, 1000), [])
-        self.assertEqual(repair_window_checkpoints(300, 1000), [304])
-        self.assertEqual(repair_window_checkpoints(300, 302), [])
+        self.assertEqual(repair_checkpoint(250), 251)
+        self.assertEqual(repair_checkpoint(255), 256)
+        self.assertEqual(repair_checkpoint(256), 272)
+        self.assertEqual(repair_checkpoint(300), 304)
+        self.assertIsNone(repair_checkpoint(MAX_OBSERVED_FRAMES - 1))
         self.assertEqual(stage_retained_checkpoints(256, 256, 300, 299), [272, 288])
         self.assertEqual(stage_retained_checkpoints(256, 256, 272, 271), [])
         self.assertEqual(len(stage_retained_checkpoints(-1, -1, 48, 47)), 48)
@@ -1146,11 +1147,17 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertTrue(_covers_snapshot(298, 4, sparse, 300))
         self.assertFalse(_covers_snapshot(290, 5, sparse, 300))
         self.assertFalse(_covers_snapshot(304, 4, sparse, 300))
-        failed = {'confirmed': 30, 'state': 'failed', 'snapshot_ceiling': -1, 'snapshots': {}}
+        self.assertFalse(_covers_snapshot(305, 1, sparse, 304))
+        failed = {'frame': 0, 'confirmed': 0, 'pending_rollback_frame': -1,
+                  'state': 'failed', 'snapshot_ceiling': -1, 'snapshots': {}}
         self.assertEqual(validate_observed_snapshots(failed, {}, omitted='omitted', diverged='diverged'), {})
         failed['snapshots'] = {'0': 'aa'}
         with self.assertRaisesRegex(ValueError, 'diverged'):
             validate_observed_snapshots(failed, {}, omitted='omitted', diverged='diverged')
+        unverified = {'frame': 301, 'confirmed': 300, 'pending_rollback_frame': -1,
+                      'state': 'playing', 'snapshot_ceiling': 200, 'snapshots': {}}
+        with self.assertRaisesRegex(ValueError, 'diverged'):
+            validate_observed_snapshots(unverified, {}, omitted='omitted', diverged='diverged')
 
     def test_bridge_wide_capture_constants_match_the_probe(self):
         source = (ROOT / 'scripts/reference/browser/online_bridge.gd').read_text(encoding='utf-8')

@@ -59,14 +59,20 @@ def validate_observed_snapshots(stage, expected, *, omitted, diverged):
             raise ValueError(diverged)
         parsed[int(frame)] = value
     confirmed = stage.get('confirmed')
-    if type(confirmed) is not int:
-        raise ValueError(diverged)
+    frame = stage.get('frame')
+    pending = stage.get('pending_rollback_frame')
     ceiling = stage.get('snapshot_ceiling')
-    if type(ceiling) is not int:
+    if (type(confirmed) is not int or type(frame) is not int or type(ceiling) is not int
+            or type(pending) is not int or pending < -1):
         raise ValueError(diverged)
-    if ceiling == -1 and (confirmed <= 0 or stage.get('state') == 'failed'):
+    expected_ceiling = min(frame - 1, confirmed - 1)
+    if pending != -1:
+        expected_ceiling = min(expected_ceiling, pending)
+    if ceiling != max(expected_ceiling, -1):
+        raise ValueError(diverged)
+    if confirmed <= 0 or (stage.get('state') == 'failed' and ceiling == -1):
         required = set()
-    elif confirmed <= 0 or not 0 <= ceiling < confirmed:
+    elif not 0 <= ceiling < confirmed:
         raise ValueError(diverged)
     else:
         required = {frame for frame in range(ceiling + 1) if snapshot_retained(frame)}

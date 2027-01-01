@@ -1,5 +1,11 @@
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
+// Mirror online_bridge.gd snapshot retention: dense below 256, then every 16 frames.
+function repairCheckpoint(frame) {
+  const next = Math.max(frame + 1, 0);
+  return next < 256 ? next : Math.ceil(next / 16) * 16;
+}
+
 function instrumentTurnMesh(configuration, mode, decodeRelayDelivery) {
   const resources = window.fortressResources;
   const probe = { peers: new Map(), latest: {}, watchDisabled: mode === 'watch-disabled', repair: null, released: null };
@@ -210,7 +216,12 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
   const advanced = mode !== 'watch-disabled';
   if (advanced) {
     const frontier = Math.max(...frontiers, pending.predicted) + 12;
-    await all(page => wait(page, frame => window.fortressOnline.confirmed >= frame || window.fortressOnline.state === 'failed', 10000, frontier));
+    const checkpoint = repairCheckpoint(pending.frame);
+    await all(page => wait(page, target => {
+      const state = window.fortressOnline;
+      return state.state === 'failed' || (state.confirmed >= target.frontier && state.frame >= target.frontier
+        && state.snapshot_ceiling >= target.checkpoint);
+    }, 30000, { frontier, checkpoint }));
   } else {
     await wait(pages[0], () => window.fortressOnline.state === 'failed' || window.fortressOnline.confirmed >= window.fortressTurnMesh.repair.frame, 10000);
   }

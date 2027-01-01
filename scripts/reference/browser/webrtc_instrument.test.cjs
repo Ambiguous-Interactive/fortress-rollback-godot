@@ -1812,6 +1812,7 @@ test('wide mesh post-release wait covers every large-room recovery attempt', asy
         if (source.includes('selected peer must still be predicting')) {
           return { index: 0, missing: 2, predicted: 4, wire: '', confirmed: 2, restores: 0 };
         }
+        if (source.includes('function phaseInputs')) return Array.from({ length: 12 }, () => 0);
         if (source.includes('window.fortressWideMesh.sample()')) {
           return {
             slot: index, uuid: `player-${index}`, confirmed: 10, frame: 10,

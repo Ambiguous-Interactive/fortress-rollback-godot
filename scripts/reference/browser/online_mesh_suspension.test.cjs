@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
+  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, retainedCheckpointAtOrAfter, suspensionWaitMs,
+  waitForConfirmedRestoredRoute, waitForInputFrontier,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -47,8 +48,8 @@ async function fakeWait(page, expression, _timeout, expected) {
   const accepted = { slot: page.calls.index, confirmed: 50, ...identity, mesh_observation: { relay_peers: [] } };
   const later = { slot: page.calls.index, mesh_observation: { relay_peers: ['later'] } };
   global.window = {
-    fortressOnline: { state: 'playing', confirmed: expected.frontier, host_now_us: expected.hostTime,
-      ...identity, inputs: history, mesh_observation: { relay_peers: expected.relay } },
+    fortressOnline: { state: 'playing', confirmed: expected.frontier, snapshot_ceiling: 100,
+      host_now_us: expected.hostTime, ...identity, inputs: history, mesh_observation: { relay_peers: expected.relay } },
     fortressWideMesh: {
       sample: () => accepted,
       suspension: {
@@ -81,6 +82,11 @@ async function observe({ silent = false, overrides = {} } = {}) {
 }
 
 test('the bound covers every required confirmation at the measured pause and page gaps', () => {
+  assert.equal(retainedCheckpointAtOrAfter(255), 255);
+  assert.equal(retainedCheckpointAtOrAfter(256), 256);
+  assert.equal(retainedCheckpointAtOrAfter(257), 272);
+  assert.equal(retainedCheckpointAtOrAfter(304), 304);
+  assert.equal(retainedCheckpointAtOrAfter(318), 320);
   const cases = [
     { observation: { suspensionGapUs: 2_100_000 }, expected: 12_600 },
     { observation: { confirmationGapUs: 2_991_120 }, expected: 17_947 },
@@ -113,13 +119,14 @@ test('the accepting predicate returns the route it froze, not a later live route
   let freezeCalls = 0;
   let sampleCalls = 0;
   global.window = {
-    fortressOnline: { state: 'playing', confirmed: 50, host_now_us: 2000, mesh_observation: { relay_peers: [] } },
+    fortressOnline: { state: 'playing', confirmed: 50, snapshot_ceiling: 100, host_now_us: 2000,
+      mesh_observation: { relay_peers: [] } },
     fortressWideMesh: {
       sample: () => { sampleCalls += 1; return live; },
       suspension: { after: () => ({ direct: { 1: {} }, relay: {} }), freezeAfter: () => { freezeCalls += 1; } },
     },
   };
-  const expected = { frontier: 50, relay: [], hostTime: 0, direct: [1] };
+  const expected = { frontier: 50, checkpoint: 10, relay: [], hostTime: 0, direct: [1] };
   const result = waitForConfirmedRestoredRoute(expected);
   assert.equal(result, accepted);
   assert.equal(freezeCalls, 1, 'the accepting predicate freezes the input receipts');

@@ -37,9 +37,11 @@ def validate_identity(current, original):
             'mesh plan changed')
 
 
-def repair_window_checkpoints(missing, ceiling):
-    return [frame for frame in range(missing + 1, missing + 8)
-            if snapshot_retained(frame) and frame <= ceiling]
+def repair_checkpoint(missing):
+    for frame in range(max(missing + 1, 0), MAX_OBSERVED_FRAMES):
+        if snapshot_retained(frame):
+            return frame
+    return None
 
 
 def validate_packet(wire, donor, frame=None, *, peer_histories=None, receiver=None):
@@ -146,7 +148,7 @@ def validate_room(result, mode):
             direct = start['direct'].get(str(sender_slot))
             require(isinstance(direct, dict) and isinstance(direct.get('wire'), str),
                     'incomplete initial direct play')
-            validate_packet(direct['wire'], before_map[sender_slot], peer_histories=before_histories, receiver=start['slot'])
+            validate_packet(direct['wire'], owners[sender_slot], peer_histories=after_histories, receiver=start['slot'])
         require(teardown == {'channels': 9, 'channels_closed': 9, 'connections': teardown['connections'],
                              'connections_closed': teardown['connections'], 'ice_closed': teardown['connections'],
                              'websockets': 1, 'websockets_closed': 1} and teardown['connections'] >= 3, 'incomplete physical teardown')
@@ -157,8 +159,10 @@ def validate_room(result, mode):
             require(set(routes['relay_peers']) == set(routes['relay_peers_seen']) == uuids - unaffected, 'an unaffected link changed route')
             require(end['state'] == 'playing' and not end['failure'] and end['terminal_reason'] == 0
                     and end['confirmed'] >= max(result['frontiers'] + [pending['predicted']]) + 12, 'play did not advance beyond the cut')
-            checkpoints = repair_window_checkpoints(missing, end['snapshot_ceiling'])
-            require(all(end_snapshots.get(frame) == expected.get(frame) for frame in checkpoints),
+            checkpoint = repair_checkpoint(missing)
+            require(checkpoint is not None and checkpoint <= end['snapshot_ceiling']
+                    and checkpoint in end_snapshots and checkpoint in expected
+                    and end_snapshots[checkpoint] == expected[checkpoint],
                     'repaired canonical boundary or later frames missing')
             direct_senders = {peer['uuid'] for peer in before if str(peer['slot']) in end['direct']}
             require(direct_senders == unaffected, 'post-action direct traffic contains the wrong links')
@@ -222,13 +226,17 @@ def verify_cut_controls(result):
     def remove_direct_pair(sample):
         sample['after'][2]['direct'].pop(str(sample['after'][0]['slot']))
 
+    def remove_repaired_state(sample):
+        checkpoint = repair_checkpoint(sample['pending']['frame'])
+        if checkpoint is not None:
+            sample['after'][3]['snapshots'].pop(str(checkpoint), None)
+
     controls = (
         ('no_physical_cut', 'missing physical TURN process exit', lambda sample: sample['turn'].update(exit=None)),
         ('missing_accepted_wire', 'accepted repair bytes differ', lambda sample: sample['after'][0]['turn_repair'].update(wire='00')),
         ('wrong_relay_carrier', 'repair carrier was not private', change_relay_carrier),
         ('missing_healthy_pair', 'post-action direct traffic', remove_direct_pair),
-        ('missing_repaired_state', 'repaired canonical boundary',
-         lambda sample: sample['after'][3]['snapshots'].pop(str(sample['pending']['frame'] + 1))),
+        ('missing_repaired_state', 'repaired canonical boundary', remove_repaired_state),
     )
     rejected = []
     for name, reason, mutate in controls:

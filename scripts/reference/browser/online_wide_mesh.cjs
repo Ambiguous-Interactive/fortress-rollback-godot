@@ -153,6 +153,23 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   const donor = receiver === null ? null : 1 - receiver;
   const keys = receiver === 1 ? ['KeyW', 'KeyD', 'KeyA', 'KeyS'] : ['KeyD', 'KeyW', 'KeyA', 'KeyS'];
   const observe = () => all(page => page.evaluate(() => window.fortressWideMesh.sample()));
+  const refreshInputs = async samples => {
+    const histories = await all((page, index) => {
+      const sample = samples[index];
+      return page.evaluate(function phaseInputs(expected) {
+        const state = window.fortressOnline;
+        if (!state || state.state !== 'playing' || state.room !== expected.room || state.room_id !== expected.room_id
+            || state.game_lifetime !== expected.game_lifetime || state.session_id !== expected.session_id) return null;
+        return state.inputs;
+      }, { room: sample.room, room_id: sample.room_id, game_lifetime: sample.game_lifetime, session_id: sample.session_id });
+    });
+    for (const [index, sample] of samples.entries()) {
+      const inputs = histories[index];
+      if (!Array.isArray(inputs) || !Number.isInteger(sample.confirmed) || inputs.length <= sample.confirmed)
+        throw new Error('wide mesh input history did not cover the phase sample');
+      sample.inputs = inputs;
+    }
+  };
   const start = index => ({ endpoint: socketEndpoint, name: 'Player ' + (index + 1), seats: pages.length });
   await command(pages[0], 'create', start(0));
   await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room);
@@ -177,6 +194,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     && window.fortressOnline.mesh_observation.predicted_inputs[donor] >= window.fortressWideMesh.missingFrame, 5000, slots[donor]);
   if (suspensionRole) await all(page => wait(page, () => window.fortressOnline.confirmed >= 16));
   const before = await observe();
+  await refreshInputs(before);
   const finish = async () => {
     await all(page => command(page, 'pause_lobby'));
     const after = await observe();
@@ -308,6 +326,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   }
   await all(page => wait(page, () => window.fortressOnline.confirmed >= 24));
   const during = await observe();
+  await refreshInputs(during);
   if (silent) await pages[receiver].evaluate(() => window.fortressWideMesh.original.close());
   await all(page => page.evaluate(() => {
     window.fortressWideMesh.direct = {};
