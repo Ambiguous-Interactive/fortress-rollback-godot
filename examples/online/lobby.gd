@@ -282,7 +282,7 @@ func start() -> Error:
 
 
 ## True while this lobby's creator can ask the server to replace a relay plan with a mesh plan.
-## The request is offered only for a GDScript WebRTC room currently playing on relay.
+## The request is offered only for a GDScript WebRTC room playing on a negotiated relay plan.
 func can_promote_to_mesh() -> bool:
 	if _is_busy() or _promotion_pending:
 		return false
@@ -290,7 +290,17 @@ func can_promote_to_mesh() -> bool:
 		return false
 	if not client.has_method("promote_to_mesh") or not client.has_signal("mesh_promotion_result"):
 		return false
-	return game_match.adapter.status().route in ["relay", "relay_required"]
+	if not game_match.adapter.follows_transport_plans() or not _promotion_negotiated():
+		return false
+	return game_match.adapter.status().route == "relay"
+
+
+func _promotion_negotiated() -> bool:
+	if _info == null:
+		return false
+	var version: Variant = _info.get("protocol_version")
+	var capabilities: Variant = _info.get("capabilities")
+	return version is int and version >= 3 and capabilities is PackedStringArray and "room_operation_ids" in capabilities
 
 
 ## Requests a server-issued mesh plan for the current relay match.
@@ -651,11 +661,10 @@ func _on_mesh_departure() -> void:
 
 
 func _on_mesh_promotion_result(result: Variant) -> void:
-	if _closing or state != "playing":
+	if _closing or state != "playing" or not _promotion_pending or not result is RefCounted:
 		return
 	_promotion_pending = false
-	if result is RefCounted:
-		mesh_promotion_result.emit(result)
+	mesh_promotion_result.emit(result)
 
 
 func _fail(reason: String) -> void:

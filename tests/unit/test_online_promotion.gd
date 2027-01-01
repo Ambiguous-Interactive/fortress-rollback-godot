@@ -8,10 +8,21 @@ const SceneScript = preload("res://examples/online/online.gd")
 class PromotionAdapter:
 	extends "res://addons/fortress_rollback/transport/signalfish_adapter.gd"
 	var route: String = "relay"
+	var follows: bool = true
 
 
 	func status() -> Dictionary:
 		return { "route": route, "lifetime_revision": 1 }
+
+
+	func follows_transport_plans() -> bool:
+		return follows
+
+
+class Info:
+	extends RefCounted
+	var protocol_version: int = 3
+	var capabilities: PackedStringArray = PackedStringArray(["room_operation_ids"])
 
 
 class Decision:
@@ -96,12 +107,13 @@ func _fixture(client: BaseClient, route: String = "relay") -> Dictionary:
 	adapter.route = route
 	lobby.game_match.adapter = adapter
 	lobby.client = client
+	lobby._info = Info.new()
 	lobby._connect_callbacks()
 	lobby.state = "playing"
 	lobby.is_creator = true
 	lobby.backend = "legacy"
 	lobby._requested_route = "mesh"
-	return { "lobby": lobby, "adapter": adapter }
+	return { "lobby": lobby, "adapter": adapter, "info": lobby._info }
 
 
 func _promotion_contract(context: RefCounted) -> void:
@@ -109,21 +121,27 @@ func _promotion_contract(context: RefCounted) -> void:
 	var fixture: Dictionary = _fixture(client)
 	var lobby: Lobby = fixture.lobby
 	var adapter: PromotionAdapter = fixture.adapter
+	var info: Info = fixture.info
 	var decisions: Array[RefCounted] = []
 	lobby.mesh_promotion_result.connect(
 		func(result: RefCounted) -> void:
 			decisions.append(result),
 	)
-	context.equal(lobby.can_promote_to_mesh(), true, "relay match creator can request mesh")
+	context.equal(lobby.can_promote_to_mesh(), true, "negotiated relay match creator can request mesh")
 	var accepted: Decision = Decision.new("SessionPromoted", { "generation": "10000000-0000-0000-0000-000000000001" })
 	context.equal(lobby.promote_to_mesh(), OK, "first promotion request is sent")
 	context.equal(client.promotion_calls, 1, "lobby delegates the request to the SDK")
 	context.equal(lobby.can_promote_to_mesh(), false, "pending request removes eligibility")
 	context.equal(lobby.promote_to_mesh(), ERR_BUSY, "second request while pending is busy")
 	context.equal(client.promotion_calls, 1, "busy request never reaches the SDK")
+	lobby._callbacks.on_mesh_promotion_result(null)
+	context.equal(lobby.can_promote_to_mesh(), false, "malformed result cannot clear the pending fence")
+	context.equal(decisions.is_empty(), true, "malformed result is not forwarded")
 	client.mesh_promotion_result.emit(accepted)
 	context.equal(decisions, [accepted], "server decision forwards through the lobby signal")
 	context.equal(lobby.can_promote_to_mesh(), true, "completed decision restores eligibility while relay remains")
+	client.mesh_promotion_result.emit(Decision.new("OperationFailed", { "reason": "unsolicited" }))
+	context.equal(decisions, [accepted], "unsolicited result is ignored when no request is pending")
 	client.promotion_code = ERR_BUSY
 	context.equal(lobby.promote_to_mesh(), ERR_BUSY, "SDK refusal is returned unchanged")
 	context.equal(lobby.can_promote_to_mesh(), true, "failed request leaves no pending guard")
@@ -132,7 +150,21 @@ func _promotion_contract(context: RefCounted) -> void:
 	context.equal(lobby.can_promote_to_mesh(), false, "mesh route has nothing to promote")
 	context.equal(lobby.promote_to_mesh(), ERR_UNAVAILABLE, "mesh route request is unavailable")
 	adapter.route = "relay_required"
-	context.equal(lobby.can_promote_to_mesh(), true, "explicit relay fallback can be promoted")
+	context.equal(lobby.can_promote_to_mesh(), false, "unsupported-topology relay fallback is not a promotable relay plan")
+	context.equal(lobby.promote_to_mesh(), ERR_UNAVAILABLE, "relay fallback request is unavailable")
+	adapter.route = "relay"
+	adapter.follows = false
+	context.equal(lobby.can_promote_to_mesh(), false, "lobby must follow validated transport plans")
+	adapter.follows = true
+	lobby._info = null
+	context.equal(lobby.can_promote_to_mesh(), false, "missing protocol info cannot negotiate promotion")
+	lobby._info = info
+	info.protocol_version = 2
+	context.equal(lobby.can_promote_to_mesh(), false, "protocol v2 server cannot negotiate promotion")
+	info.protocol_version = 3
+	info.capabilities = PackedStringArray(["other"])
+	context.equal(lobby.can_promote_to_mesh(), false, "server without room_operation_ids cannot negotiate promotion")
+	info.capabilities = PackedStringArray(["room_operation_ids"])
 	lobby.state = "failed"
 	context.equal(lobby.can_promote_to_mesh(), false, "failed room cannot request promotion")
 	lobby.state = "playing"
@@ -202,15 +234,28 @@ func _scene_control(context: RefCounted) -> void:
 	node.call("_update_status")
 	context.equal(status.text.contains("accepted"), true, "status shows the server acceptance")
 	context.equal(button.disabled, false, "button returns until the accepted plan changes the route")
+	button.pressed.emit()
+	context.equal(client.promotion_calls, 2, "second eligible press requests another decision")
 	client.mesh_promotion_result.emit(Decision.new("OperationFailed", { "reason": "seat lacks webrtc" }))
 	node.call("_update_status")
 	context.equal(status.text.contains("seat lacks webrtc"), true, "status shows the server refusal reason")
 	context.equal(status.text.contains("continues on relay"), true, "status explains the relay fallback")
+	button.pressed.emit()
+	context.equal(client.promotion_calls, 3, "third eligible press requests a decision")
+	var controls: String = "\u0001\u000a\u000d\u007f\u0085\u2028\u2029"
+	var before_lines: int = status.text.count("\n")
+	client.mesh_promotion_result.emit(Decision.new("OperationFailed", { "reason": controls + "x".repeat(400) }))
+	node.call("_update_status")
+	for code: int in [1, 10, 13, 127, 133, 0x2028, 0x2029]:
+		context.equal(status.text.contains("\\u%04x" % code), true, "control U+%04X is escaped in the status label" % code)
+	context.equal(status.text.count("\n"), before_lines, "escaped reason adds no status lines")
+	context.equal(SceneScript._promotion_reason_text("x".repeat(300)), "x".repeat(256) + "...", "reason text is bounded")
+	context.equal(SceneScript._promotion_reason_text(42), "", "non-string reason is omitted")
 	lobby.is_creator = false
 	node.call("_update_status")
 	context.equal(button.disabled, true, "ineligible room disables the promotion control")
 	button.pressed.emit()
-	context.equal(client.promotion_calls, 1, "ineligible press sends nothing")
+	context.equal(client.promotion_calls, 3, "ineligible press sends nothing")
 	context.equal(status.text.contains("unavailable"), true, "ineligible press explains the refusal")
 	lobby.disconnect_room()
 	node.free()

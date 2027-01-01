@@ -6,6 +6,7 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const DiagnosticTrace = preload("res://addons/fortress_rollback/core/diagnostic_trace.gd")
 const REPLAY_FILENAME: String = "fortress-online.frrp"
 const REPLAY_WARNING_FRAMES: int = 300
+const PROMOTION_REASON_LIMIT: int = 256
 const GDSCRIPT_RELAY: int = 3
 const COLORS: Array[Color] = [Color.CORAL, Color.CORNFLOWER_BLUE, Color.GOLD, Color.MEDIUM_SEA_GREEN]
 var controller: Lobby = Lobby.new()
@@ -164,10 +165,27 @@ func _on_mesh_promotion_result(result: RefCounted) -> void:
 	elif kind == "OperationFailed":
 		var reason: String = ""
 		if data is Dictionary:
-			reason = str(data.get("reason", ""))
+			reason = _promotion_reason_text(data.get("reason", ""))
 		_promotion_notice = "Mesh promotion refused" + (": " + reason if not reason.is_empty() else "") + ". The match continues on relay."
 	else:
-		_promotion_notice = "Mesh promotion finished (%s)." % kind
+		_promotion_notice = "Mesh promotion finished (%s)." % _promotion_reason_text(kind)
+
+
+static func _promotion_reason_text(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var text: String = value
+	var bounded: String = text.left(PROMOTION_REASON_LIMIT)
+	var result: String = ""
+	for index: int in bounded.length():
+		var code: int = bounded.unicode_at(index)
+		if code < 32 or (code >= 127 and code <= 159) or code in [0x2028, 0x2029]:
+			result += "\\u%04x" % code
+		else:
+			result += bounded[index]
+	if text.length() > PROMOTION_REASON_LIMIT:
+		result += "..."
+	return result
 
 
 func _release_gameplay_focus() -> void:
