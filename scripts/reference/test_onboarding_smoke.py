@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -13,6 +15,8 @@ from unittest import mock
 import onboarding_smoke
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from package_addon import build_archive  # noqa: E402
 GODOT: Path | None = None
 
 
@@ -75,6 +79,7 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.assertTrue(stored["passed"])
         self.assertEqual(stored["commands"], 2)
         self.assertNotIn("failure", stored)
+        self.assertNotIn("archive_sha256", stored)
 
     def test_engine_error_output_fails_closed(self) -> None:
         receipt = self.root / "error.json"
@@ -96,6 +101,50 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": f"{self.root}{os.pathsep}{os.environ.get('PATH', '')}"}):
             report = onboarding_smoke.run(ROOT, engine.name)
         self.assertTrue(report["passed"])
+
+    def test_archive_backed_clean_project_reports_archive_digest(self) -> None:
+        archive = self.root / "fortress-addon-candidate.tar"
+        build_archive(ROOT, archive)
+        report = onboarding_smoke.run(ROOT, fake_engine(self.root), archive=archive)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["files"], 132)
+        self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    def test_archive_receipt_digest_comes_from_staged_bytes_not_later_replacement(self) -> None:
+        archive = self.root / "fortress-addon-candidate.tar"
+        build_archive(ROOT, archive)
+        original_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        engine = self.root / "replace-archive-engine"
+        engine.write_text(
+            "#!/usr/bin/env python3\n"
+            "from pathlib import Path\n"
+            f"Path({str(archive)!r}).write_bytes(b'replaced after staging')\n"
+            "import sys\n"
+            "if '--editor' in sys.argv:\n"
+            "    print('import complete')\n"
+            "else:\n"
+            "    print('FORTRESS_ONBOARDING_OK engine=fake frames=30')\n",
+            encoding="utf-8",
+        )
+        engine.chmod(0o755)
+        report = onboarding_smoke.run(ROOT, engine, archive=archive)
+        self.assertEqual(report["archive_sha256"], original_digest)
+
+    def test_bad_archive_fails_before_engine_runs_and_invalidates_receipt(self) -> None:
+        archive = self.root / "bad.tar"
+        archive.write_bytes(b"not a tar archive")
+        receipt = self.root / "bad.json"
+        invoked = self.root / "engine-ran"
+        engine = self.root / "recording-engine"
+        engine.write_text(
+            f"#!/usr/bin/env python3\nfrom pathlib import Path\nPath({str(invoked)!r}).write_text('ran')\n",
+            encoding="utf-8",
+        )
+        engine.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "addon archive"):
+            onboarding_smoke.run(ROOT, engine, output=receipt, archive=archive)
+        self.assertFalse(invoked.exists())
+        self.assertFalse(json.loads(receipt.read_text(encoding="utf-8"))["passed"])
 
     def test_product_scorecard_target_preinvalidates_both_receipts(self) -> None:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")

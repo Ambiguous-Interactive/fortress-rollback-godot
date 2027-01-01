@@ -7,7 +7,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,26 +18,11 @@ for _path in (Path(__file__).resolve().parent, FORGE_SCRIPTS):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from clean_project import stage_project as stage_clean_project  # noqa: E402
 from engine_path import resolve_engine  # noqa: E402
-from package_addon import snapshot  # noqa: E402
 
 MARKER_PREFIX = "FORTRESS_ONBOARDING_OK"
-EXAMPLE_NAMES = ("offline", "integration", "peer")
 ENGINE_ERROR = re.compile(r"^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:|Failed to load script)\s*(.*)$", re.MULTILINE)
-PROJECT = """config_version=5
-
-[application]
-config/name="Fortress Onboarding Smoke"
-config/features=PackedStringArray("4.3", "GL Compatibility")
-
-[physics]
-physics_ticks_per_second=60
-common/physics_interpolation=false
-
-[rendering]
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
-"""
 SMOKE_SCRIPT = """extends SceneTree
 
 const Loop = preload("res://examples/integration/loop.gd")
@@ -151,23 +135,12 @@ func _advanced(path: String, node: Node) -> bool:
 """
 
 
-def stage_project(root: Path, project: Path) -> dict[str, int]:
-    """Write only runtime addon files, the three offline examples and a minimal project."""
-    runtime = snapshot(root)
-    for name, data in runtime.items():
-        destination = project / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
-    example_files = 0
-    for example in EXAMPLE_NAMES:
-        source = root / "examples" / example
-        if not source.is_dir():
-            raise ValueError(f"example directory missing: {source}")
-        shutil.copytree(source, project / "examples" / example)
-        example_files += sum(1 for path in (project / "examples" / example).rglob("*") if path.is_file())
-    (project / "project.godot").write_text(PROJECT, encoding="utf-8")
+def stage_project(root: Path, project: Path, archive: Path | None = None) -> dict[str, int | str]:
+    """Write runtime addon files, the three local examples, a minimal project and the smoke script."""
+    staged = stage_clean_project(project, source=root, archive=archive)
     (project / "onboarding_smoke.gd").write_text(SMOKE_SCRIPT, encoding="utf-8")
-    return {"runtime_files": len(runtime), "example_files": example_files, "files": len(runtime) + example_files + 2}
+    staged["files"] += 1
+    return staged
 
 
 def _write_receipt(output: Path | None, payload: dict) -> None:
@@ -182,7 +155,7 @@ def _fail(output: Path | None, message: str) -> None:
     raise ValueError(message)
 
 
-def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
+def run(root: Path, godot: Path | str, output: Path | None = None, *, archive: Path | None = None) -> dict:
     """Stage and run the clean-project onboarding flow, raising on any failure."""
     root = root.resolve()
     _write_receipt(output, {"passed": False, "failure": "in_progress"})
@@ -192,8 +165,7 @@ def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
     try:
         with tempfile.TemporaryDirectory(prefix="onboarding-smoke-", dir=scratch_root) as temporary:
             project = Path(temporary) / "project"
-            project.mkdir()
-            staged = stage_project(root, project)
+            staged = stage_project(root, project, archive)
             engine = resolve_engine(godot)
             commands = [
                 [str(engine), "--headless", "--path", str(project), "--editor", "--import"],
@@ -228,6 +200,8 @@ def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
                 "duration_ms": duration_ms,
                 "marker": MARKER_PREFIX,
             }
+            if "archive_sha256" in staged:
+                report["archive_sha256"] = staged["archive_sha256"]
             _write_receipt(output, report)
             return report
     except Exception as exc:
@@ -239,9 +213,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", required=True, help="engine name on PATH or a path to it")
     parser.add_argument("--output", type=Path, help="optional receipt JSON path")
+    parser.add_argument("--archive", type=Path, help="candidate addon archive built from this checkout")
     args = parser.parse_args(argv)
     try:
-        report = run(ROOT, args.godot, args.output)
+        report = run(ROOT, args.godot, args.output, archive=args.archive)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"[onboarding-smoke] FAILED: {exc}", file=sys.stderr)
         return 1

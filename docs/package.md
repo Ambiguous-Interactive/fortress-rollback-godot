@@ -41,6 +41,18 @@ For a complete online example with its separate SDK installation, follow the
 redistributed in this archive. The [supported features](supported.md) page
 states what the shipped addon supports and what it deliberately does not.
 
+To create a clean project with the archived addon and the offline, integration and
+peer examples, run this from the same checkout that built the archive:
+
+```sh
+python3 scripts/reference/clean_project.py --project /path/to/new-project \
+  --addon-archive .cache/reference/packages/fortress-addon-candidate.tar
+```
+
+The command refuses a nonempty destination and checks that the archive matches
+the checkout runtime files before writing. It writes only runtime addon files,
+the three local examples and a minimal project.
+
 ## Verify a candidate locally
 
 Run the clean-project audit from the same checkout:
@@ -71,6 +83,16 @@ audit, clear prior success evidence and pass again after repair.
 The builder tests also verify reproducibility under changed host metadata and
 reject missing scripts or transport families, native files, orphan UIDs and
 development scripts.
+
+The onboarding smoke can stage the built archive instead of the source snapshot:
+
+```sh
+make onboarding-smoke GODOT=/path/to/godot \
+  ARCHIVE=.cache/reference/packages/fortress-addon-candidate.tar
+```
+
+It runs the offline sync-test, effects integration example and two-peer match
+in the clean project and reports `archive_sha256` in the receipt.
 
 CI runs packaging controls and the clean audit with the pinned minimum and
 current engines. The audit does not verify native platform exports, browser

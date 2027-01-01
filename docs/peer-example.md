@@ -6,6 +6,17 @@ Open `examples/peer/peer.tscn` in Godot 4.3 or later and run the scene (F6), or:
 godot --path . examples/peer/peer.tscn
 ```
 
+To create a clean project with the runtime addon and the offline, integration
+and peer examples, run from the repository root:
+
+```sh
+python3 scripts/reference/clean_project.py --project /path/to/new-project
+```
+
+Open `examples/peer/peer.tscn` in that project and press F6. Pass
+`--addon-archive` to stage a [candidate archive](package.md) from the same
+checkout instead. The command refuses a nonempty destination.
+
 Two independent sessions simulate the same arena. Each owns one local player
 and predicts the other player. Their transport routes actual encoded handshake,
 input and ACK bytes in one process. This example does not connect computers.

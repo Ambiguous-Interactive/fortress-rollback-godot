@@ -8,9 +8,9 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 
 | Journey | Status | Try it | Acceptance evidence | Gap owner |
 | --- | --- | --- | --- | --- |
-| Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `scripts/qualify_native_offline.gd`, `make onboarding-smoke` | — |
-| Effects integration example | ready | `godot --path . res://examples/integration/integration.tscn` | `docs/integration.md`, `tests/unit/test_integration_example.gd`, `make onboarding-smoke` | — |
-| In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `make onboarding-smoke` | — |
+| Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
+| Effects integration example | ready | `godot --path . res://examples/integration/integration.tscn` | `docs/integration.md`, `tests/unit/test_integration_example.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
+| In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
 | Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
 | Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd` | #45 (release matrix) |
 | Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd` | #47 (live networking excluded) |
@@ -47,6 +47,15 @@ make product-scorecard GODOT=/path/to/godot
 observation, not a test threshold. Both pinned engines run the same smoke in
 the qualification matrix and the nightly model job. These are fresh-project
 acceptance checks, not replacements for the full unit suites.
+[`scripts/reference/clean_project.py`](../scripts/reference/clean_project.py)
+creates the same project for a developer. Add `--archive <tar>` to
+`onboarding_smoke.py` or `ARCHIVE=<tar>` to `make onboarding-smoke` to stage a
+built addon archive instead of the source snapshot; the receipt records its
+SHA-256 and refuses an archive that differs from the checkout runtime files.
+
+The archive-backed smoke also passed on both pinned engines on 2026-12-31 with
+`files: 132` (`runtime_files: 107`, `example_files: 23`) and archive SHA-256
+`0524b708e81269afe2131f6ff112d83ef7431c1b38d3f5db7ff49485aca259c8`.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |

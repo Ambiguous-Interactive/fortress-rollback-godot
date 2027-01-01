@@ -86,8 +86,9 @@ godot --headless --path "$DEMO_DIR" --editor --import
 godot --path "$DEMO_DIR" res://examples/integration/integration.tscn
 ```
 
+[The clean-project helper](../scripts/reference/clean_project.py) creates the same project with the offline and peer examples too. Pass `--addon-archive` to stage a built [addon candidate](package.md) from the same checkout instead.
 Use a Godot 4.3 or newer executable for both commands. No Rust toolchain or native extension is needed.
-The same clean-project flow is automated as `make onboarding-smoke GODOT=/path/to/godot`; it reports the command count and duration and runs on both pinned engines in CI.
+The same clean-project flow is automated as `make onboarding-smoke GODOT=/path/to/godot`; it reports the command count and duration and runs on both pinned engines in CI. Add `ARCHIVE=.cache/reference/packages/fortress-addon-candidate.tar` to verify a built archive.
 
 ## Install
 
