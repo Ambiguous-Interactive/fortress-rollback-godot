@@ -1,9 +1,15 @@
 """Value: protects=one-command clean native and SDK installation; fails_when=a mismatched archive is accepted or update leaves stale files; seam=online_install."""
+from contextlib import ExitStack, redirect_stderr
+import gzip
+import hashlib
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
+from unittest import mock
 import unittest
 
 import online_install as installer
@@ -27,6 +33,93 @@ def native_archive(root, target='web'):
     archive = root / f'{target}-addon.zip'
     write_archive(archive, native_members(ROOT, target, ARCH, HOST))
     return archive
+
+
+def sdk_archive(root, *, root_name='sdk-root', symlink=False, duplicate=False, unsafe=False, missing=None, extra=None, pax_headers=None):
+    archive = root / f'{root_name}-sdk.tar.gz'
+    files = {
+        'addons/signal_fish/LICENSE': b'license\n',
+        'addons/signal_fish/signal_fish_client.gd': b'client\n',
+        'addons/signal_fish/signal_fish_config.gd': b'config\n',
+        'addons/signal_fish/webrtc/sf_webrtc_mesh.gd': b'mesh\n',
+    }
+    if missing is not None:
+        del files[missing]
+    archive_format = tarfile.PAX_FORMAT if pax_headers else tarfile.DEFAULT_FORMAT
+    with tarfile.open(archive, 'w:gz', format=archive_format) as package:
+        for index, (relative, data) in enumerate(files.items()):
+            entry = tarfile.TarInfo(f'{root_name}/{relative}')
+            entry.size = len(data)
+            if pax_headers and index == 0:
+                entry.pax_headers = pax_headers
+            package.addfile(entry, io.BytesIO(data))
+        if duplicate:
+            relative, data = next(iter(files.items()))
+            entry = tarfile.TarInfo(f'{root_name}/{relative}')
+            entry.size = len(data)
+            package.addfile(entry, io.BytesIO(data))
+        if symlink:
+            entry = tarfile.TarInfo(f'{root_name}/addons/signal_fish/escape.gd')
+            entry.type = tarfile.SYMTYPE
+            entry.linkname = '/etc/passwd'
+            package.addfile(entry)
+        if unsafe:
+            entry = tarfile.TarInfo(f'{root_name}/../escape.gd')
+            entry.size = 1
+            package.addfile(entry, io.BytesIO(b'x'))
+        if extra is not None:
+            kind, name, data = extra
+            entry = tarfile.TarInfo(name)
+            if kind == 'file':
+                entry.size = len(data)
+                package.addfile(entry, io.BytesIO(data))
+            elif kind == 'symlink':
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = data
+                package.addfile(entry)
+            elif kind == 'hardlink':
+                entry.type = tarfile.LNKTYPE
+                entry.linkname = data
+                package.addfile(entry)
+            elif kind == 'fifo':
+                entry.type = tarfile.FIFOTYPE
+                package.addfile(entry)
+            elif kind == 'sparse':
+                entry.type = tarfile.GNUTYPE_SPARSE
+                package.addfile(entry)
+            else:
+                raise ValueError('unknown SDK archive member kind: ' + kind)
+    return archive
+
+
+def sdk_manifest(archive, root_name='sdk-root'):
+    return {
+        'sources': {
+            'sdk': {
+                'root': root_name,
+                'archive': {
+                    'algorithm': 'sha256',
+                    'digest': hashlib.sha256(archive.read_bytes()).hexdigest(),
+                    'url': 'https://invalid.example/sdk.tar.gz',
+                },
+            },
+        },
+    }
+
+
+def tree_snapshot(root):
+    entries = {}
+    for path in sorted(root.rglob('*')):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            entries[relative] = ('link', str(path.readlink()))
+        elif path.is_dir():
+            entries[relative] = ('dir',)
+        elif path.is_file():
+            entries[relative] = ('file', path.read_bytes())
+        else:
+            entries[relative] = ('other',)
+    return entries
 
 
 class OnlineInstallerTests(unittest.TestCase):
@@ -134,6 +227,195 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('native archive runtime differs', result.stderr)
             self.assertFalse(fresh.exists())
+
+    def test_fetch_sdk_installs_verified_pinned_archive_into_fresh_or_existing_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive = sdk_archive(root)
+            manifest = sdk_manifest(archive)
+            fresh = root / 'fresh'
+            with mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                    mock.patch.object(installer.fetch, 'fetch', return_value=archive) as download:
+                installer.main(['--project', str(fresh), '--fetch-sdk'])
+            download.assert_called_once_with(manifest['sources']['sdk']['archive'], 'sdk.tar.gz', False, cache=installer.fetch.CACHE)
+            sdk = fresh / 'addons/signal_fish'
+            self.assertEqual((sdk / 'LICENSE').read_text(encoding='utf-8'), 'license\n')
+            self.assertEqual((sdk / 'signal_fish_client.gd').read_text(encoding='utf-8'), 'client\n')
+            self.assertEqual((sdk / 'webrtc/sf_webrtc_mesh.gd').read_text(encoding='utf-8'), 'mesh\n')
+            self.assertFalse((fresh / 'sdk-root').exists())
+            existing = root / 'existing'
+            installer.create_project(existing, include_runtime=False)
+            with mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                    mock.patch.object(installer.fetch, 'fetch', return_value=archive):
+                installer.main(['--project', str(existing), '--fetch-sdk'])
+            self.assertTrue((existing / 'addons/signal_fish/LICENSE').is_file())
+
+    def test_sdk_archive_controls_fail_before_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cases = []
+            valid = sdk_archive(root)
+            wrong_digest = sdk_manifest(valid)
+            wrong_digest['sources']['sdk']['archive']['digest'] = '0' * 64
+            cases.append(('digest', valid, wrong_digest, 'digest mismatch'))
+            wrong_root = sdk_archive(root, root_name='other')
+            cases.append(('root', wrong_root, sdk_manifest(wrong_root), 'unexpected root'))
+            linked = sdk_archive(root, root_name='linked', symlink=True)
+            cases.append(('symlink', linked, sdk_manifest(linked, 'linked'), 'nonregular entry'))
+            duplicated = sdk_archive(root, root_name='duplicate', duplicate=True)
+            cases.append(('duplicate', duplicated, sdk_manifest(duplicated, 'duplicate'), 'duplicate entry'))
+            unsafe = sdk_archive(root, root_name='unsafe', unsafe=True)
+            cases.append(('unsafe', unsafe, sdk_manifest(unsafe, 'unsafe'), 'unsafe native archive entry'))
+            incomplete = sdk_archive(root, root_name='incomplete', missing='addons/signal_fish/LICENSE')
+            cases.append(('incomplete', incomplete, sdk_manifest(incomplete, 'incomplete'), 'SDK installation is incomplete'))
+            corrupt = root / 'corrupt-sdk.tar.gz'
+            corrupt.write_bytes(b'not a tar archive')
+            cases.append(('corrupt', corrupt, sdk_manifest(corrupt), 'invalid tar stream'))
+            valid_bytes = valid.read_bytes()
+            raw = gzip.decompress(valid_bytes)
+            end = (len(raw.rstrip(b'\0')) + 511) & ~511
+            bad_end = root / 'bad-end-sdk.tar.gz'
+            bad_end.write_bytes(gzip.compress(raw[:end] + b'X' * 1024 + raw[end + 1024:], mtime=0))
+            cases.append(('bad-end', bad_end, sdk_manifest(bad_end), 'invalid tar header'))
+            truncated = root / 'truncated-sdk.tar.gz'
+            truncated.write_bytes(valid_bytes[:-5])
+            cases.append(('truncated-gzip', truncated, sdk_manifest(truncated), 'not readable'))
+            trailing_gzip = root / 'trailing-sdk.tar.gz'
+            trailing_gzip.write_bytes(valid_bytes + b'JUNK')
+            cases.append(('trailing-gzip', trailing_gzip, sdk_manifest(trailing_gzip), 'not readable'))
+            for root_name, kind, extra_name, payload, message in (
+                ('hardlink', 'hardlink', 'hardlink/addons/signal_fish/link.gd', 'hardlink/addons/signal_fish/LICENSE', 'nonregular entry'),
+                ('fifo', 'fifo', 'fifo/addons/signal_fish/fifo.gd', None, 'nonregular entry'),
+                ('sparse-entry', 'sparse', 'sparse-entry/addons/signal_fish/sparse.gd', None, 'nonregular entry'),
+                ('backslash', 'file', 'backslash\\escape.gd', b'x', 'unsafe native archive entry'),
+                ('absolute', 'file', '/escape.gd', b'x', 'unsafe native archive entry'),
+                ('case-alias', 'file', 'case-alias/Addons/signal_fish/LICENSE', b'other\n', 'duplicate entry'),
+                ('trailing-space', 'file', 'trailing-space/addons/signal_fish/LICENSE ', b'x', 'unsafe native archive entry'),
+            ):
+                archive = sdk_archive(root, root_name=root_name, extra=(kind, extra_name, payload))
+                cases.append((root_name, archive, sdk_manifest(archive, root_name), message))
+            sparse_map = sdk_archive(root, root_name='sparse-map', pax_headers={'GNU.sparse.map': '0,5000000'})
+            cases.append(('sparse-map', sparse_map, sdk_manifest(sparse_map, 'sparse-map'), 'unsupported metadata'))
+            native = native_archive(root)
+            for label, archive, manifest, message in cases:
+                with self.subTest(label=label):
+                    project = root / f'game-{label}'
+                    installer.create_project(project, include_runtime=False)
+                    marker = project / 'marker.txt'
+                    marker.write_text('keep', encoding='utf-8')
+                    for directory in ('addons/fortress_rollback', 'addons/fortress_native'):
+                        target = project / directory
+                        target.mkdir(parents=True, exist_ok=True)
+                        (target / 'stale.txt').write_text('keep', encoding='utf-8')
+                    before = tree_snapshot(project)
+                    with mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                            mock.patch.object(installer.fetch, 'fetch', return_value=archive):
+                        with self.assertRaisesRegex(ValueError, message):
+                            installer.main(['--project', str(project), '--native-addon', str(native), '--fetch-sdk'])
+                    self.assertEqual(tree_snapshot(project), before)
+                    fresh = root / f'fresh-{label}'
+                    with mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                            mock.patch.object(installer.fetch, 'fetch', return_value=archive):
+                        with self.assertRaisesRegex(ValueError, message):
+                            installer.main(['--project', str(fresh), '--native-addon', str(native), '--fetch-sdk'])
+                    self.assertFalse(fresh.exists())
+
+    def test_sdk_archive_size_count_metadata_and_expanded_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            valid = sdk_archive(root)
+            manifest = sdk_manifest(valid)
+            pax = sdk_archive(root, root_name='pax-limit', pax_headers={'comment': 'x' * 64})
+            cases = (
+                ('archive-size', {'MAX_ARCHIVE_BYTES': 16}, valid, manifest, 'exceeds the 16-byte limit'),
+                ('entries', {'MAX_ENTRIES': 2}, valid, manifest, 'more than 2 entries'),
+                ('member-size', {'MAX_MEMBER_BYTES': 4}, valid, manifest, 'entry exceeds the size limit'),
+                ('expanded-size', {'MAX_UNCOMPRESSED_BYTES': 512}, valid, manifest, 'expands beyond the 512-byte limit'),
+                ('metadata-size', {'MAX_SDK_METADATA_BYTES': 16}, pax, sdk_manifest(pax, 'pax-limit'), 'metadata exceeds the size limit'),
+            )
+            for label, patches, archive, archive_manifest, message in cases:
+                with self.subTest(label=label):
+                    project = root / f'limit-{label}'
+                    with ExitStack() as stack:
+                        stack.enter_context(mock.patch.object(installer.fetch, 'load_manifest', return_value=archive_manifest))
+                        stack.enter_context(mock.patch.object(installer.fetch, 'fetch', return_value=archive))
+                        for name, value in patches.items():
+                            stack.enter_context(mock.patch.object(installer, name, value))
+                        with self.assertRaisesRegex(ValueError, message):
+                            installer.main(['--project', str(project), '--fetch-sdk'])
+                    self.assertFalse(project.exists())
+
+    def test_fetch_sdk_failure_and_invalid_flag_combinations_leave_project_unmodified(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive = sdk_archive(root)
+            project = root / 'game'
+            installer.create_project(project, include_runtime=False)
+            marker = project / 'marker.txt'
+            marker.write_text('keep', encoding='utf-8')
+            for directory in ('addons/fortress_rollback', 'addons/fortress_native'):
+                target = project / directory
+                target.mkdir(parents=True, exist_ok=True)
+                (target / 'stale.txt').write_text('keep', encoding='utf-8')
+            before = tree_snapshot(project)
+            with mock.patch.object(installer.fetch, 'load_manifest', return_value=sdk_manifest(archive)), \
+                    mock.patch.object(installer.fetch, 'fetch', side_effect=OSError('download failed')):
+                with self.assertRaisesRegex(OSError, 'download failed'):
+                    installer.main(['--project', str(project), '--fetch-sdk'])
+            self.assertEqual(tree_snapshot(project), before)
+            with mock.patch.object(installer.fetch, 'load_manifest', return_value=sdk_manifest(archive)), \
+                    mock.patch.object(installer.fetch, 'fetch', side_effect=OSError('download failed')):
+                with self.assertRaisesRegex(OSError, 'download failed'):
+                    installer.main(['--project', str(project), '--native-addon', str(native_archive(root)), '--fetch-sdk'])
+            self.assertEqual(tree_snapshot(project), before)
+            sdk = make_sdk(root)
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                installer.main(['--project', str(project), '--sdk', str(sdk), '--fetch-sdk'])
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                installer.main(['--server-source', str(root), '--fetch-sdk'])
+            self.assertEqual((project / 'addons/signal_fish').exists(), False)
+            installed = root / 'installed'
+            installer.create_project(installed, include_runtime=False)
+            installer.install_sdk(installed, sdk)
+            tree = tree_snapshot(installed)
+            with mock.patch.object(installer.fetch, 'fetch') as download:
+                with self.assertRaisesRegex(ValueError, 'SDK destination already exists'):
+                    installer.main(['--project', str(installed), '--fetch-sdk'])
+            download.assert_not_called()
+            self.assertEqual(tree_snapshot(installed), tree)
+
+    def test_fetch_sdk_reuses_verified_cache_and_rejects_corrupt_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive = sdk_archive(root)
+            manifest = sdk_manifest(archive)
+            cache = root / 'cache'
+            with mock.patch.object(installer.fetch, 'CACHE', cache), \
+                    mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                    mock.patch.object(installer.fetch.urllib.request, 'urlopen',
+                                      return_value=io.BytesIO(archive.read_bytes())) as network:
+                miss = root / 'miss'
+                installer.main(['--project', str(miss), '--fetch-sdk'])
+                network.assert_called_once()
+            self.assertTrue((miss / 'addons/signal_fish/LICENSE').is_file())
+            with mock.patch.object(installer.fetch, 'CACHE', cache), \
+                    mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                    mock.patch.object(installer.fetch.urllib.request, 'urlopen',
+                                      side_effect=AssertionError('network used on cache hit')):
+                hit = root / 'hit'
+                installer.main(['--project', str(hit), '--fetch-sdk'])
+            self.assertTrue((hit / 'addons/signal_fish/LICENSE').is_file())
+            cached = cache / 'downloads/sdk.tar.gz'
+            self.assertTrue(cached.is_file())
+            cached.write_bytes(b'corrupt')
+            with mock.patch.object(installer.fetch, 'CACHE', cache), \
+                    mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
+                    mock.patch.object(installer.fetch.urllib.request, 'urlopen',
+                                      side_effect=AssertionError('network used for corrupt cache')):
+                corrupt = root / 'corrupt-cache'
+                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                    installer.main(['--project', str(corrupt), '--fetch-sdk'])
+                self.assertFalse(corrupt.exists())
 
     def test_invalid_preset_fails_before_replacing_addons(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -11,7 +11,7 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 | Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
 | Effects integration example | ready | `godot --path . res://examples/integration/integration.tscn` | `docs/integration.md`, `tests/unit/test_integration_example.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
 | In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
-| Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `tests/unit/test_online_promotion.gd`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
+| Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `tests/unit/test_online_promotion.gd`, `scripts/reference/test_online_install.py`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
 | Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | #45 (release matrix) |
 | Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | #47 (live networking excluded) |
 | Diagnostics and desync artifacts | ready | `docs/diagnostic-reproduction.md` | `tests/unit/test_diagnostic_trace.gd`, `tests/unit/test_diagnostic_viewer.gd`, `tests/unit/test_online_diagnostics.gd`, `scripts/reference/diagnostic_json_probe.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
@@ -58,6 +58,12 @@ SHA-256 and refuses an archive that differs from the checkout runtime files.
 The archive-backed smoke also passed on both pinned engines on 2027-01-01 with
 `files: 156` (`runtime_files: 107`, `example_files: 47`) and archive SHA-256
 `610ba3b53eaf25b9980f397a74206fd0619d3382412fa17e618915de8295a75f`.
+
+Browser online setup uses `online_install.py --project <dir> --fetch-sdk` to
+download, digest-check and install only the pinned SignalFish addon directory.
+The online scene reports setup guidance instead of the missing-SDK prompt once
+those SDK files are installed; the missing-SDK screen remains unchanged without
+them.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |

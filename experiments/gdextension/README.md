@@ -20,9 +20,10 @@ The installer validates the archive before writing, installs both
 registers the extension. For a Web archive it enables **Extensions Support** and
 leaves **Thread Support** off in the generated Web export preset. Repeat the
 command on an installed example project to replace both addon directories
-together when upgrading; omit `--sdk` when the SDK is already installed. The
-optional `--sdk` copies the extracted SignalFish SDK in the same run. You can
-also extract the archive manually into a Godot project and restart the editor.
+together when upgrading; omit the SDK option when the SDK is already installed. The
+optional `--sdk` copies an extracted SignalFish SDK in the same run, or `--fetch-sdk`
+downloads, verifies and installs the pinned SDK archive. You can also extract the
+archive manually into a Godot project and restart the editor.
 
 A Web archive includes the host editor library and the single-threaded Web side
 module. Use the [Godot Web export instructions](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html#thread-and-extension-support)

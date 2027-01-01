@@ -28,6 +28,8 @@ const MESH_LEAVE_WAIT_US: int = 2_000_000
 # Keep an additional second for signaling delivery after the initiator's full wait.
 const MESH_SURVIVOR_WAIT_US: int = MESH_LEAVE_WAIT_US + 1_000_000
 const MESH_DEPARTURE_SIGNAL: String = "fortress_mesh_departure_v1"
+const STARTUP_INSTALL_SDK: String = "Install the optional SignalFish SDK, then create or join a room."
+const STARTUP_SETUP: String = "Enter the SignalFish endpoint and a player name, then create or join a room."
 
 
 ## Replacement-attempt budget in milliseconds for rooms that enable SDK pair
@@ -45,7 +47,7 @@ var game_match: Match = Match.new()
 var client: Node
 var mesh: Node
 var state: String = "offline"
-var message: String = "Install the optional SignalFish SDK, then create or join a room."
+var message: String = ""
 var all_ready: bool = false
 var is_creator: bool = false
 var has_readied: bool = false
@@ -75,6 +77,27 @@ var _leave_pending: PackedStringArray = []
 var _quiesced_for: PackedStringArray = []
 var _sending_departure_signal: bool = false
 var _promotion_pending: bool = false
+
+
+func _init() -> void:
+	message = startup_message(missing_sdk_files())
+
+
+## Guidance for the room setup screen; zero missing files means the pinned SDK is installed.
+static func startup_message(missing_files: int) -> String:
+	return STARTUP_SETUP if missing_files == 0 else STARTUP_INSTALL_SDK
+
+
+static func missing_count(available: Array[bool]) -> int:
+	var missing: int = 0
+	for present: bool in available:
+		if not present:
+			missing += 1
+	return missing
+
+
+static func missing_sdk_files() -> int:
+	return missing_count([ResourceLoader.exists(SDK_PATH), ResourceLoader.exists(CONFIG_PATH), ResourceLoader.exists(MESH_PATH)])
 
 
 func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:

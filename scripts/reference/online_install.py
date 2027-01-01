@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Create a standalone example project; development tooling stays in this checkout."""
 import argparse
+from contextlib import contextmanager
+import gzip
+import hashlib
+import io
 import json
 import os
 import shutil
 import sys
+import tarfile
+import tempfile
+import unicodedata
+import zlib
 from pathlib import Path
+import fetch
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / 'experiments/gdextension'
@@ -14,6 +23,11 @@ if str(NATIVE) not in sys.path:
 
 from export import ARCH, HOST  # noqa: E402
 from native_archive import (  # noqa: E402
+    MAX_ARCHIVE_BYTES,
+    MAX_ENTRIES,
+    MAX_MEMBER_BYTES,
+    MAX_UNCOMPRESSED_BYTES,
+    _canonical_name,
     _check_symlink_components,
     _manifest_sections,
     _validate_target_libraries,
@@ -71,6 +85,175 @@ def install_sdk(project, sdk):
     source = _sdk_source(sdk)
     destination = _sdk_destination(project)
     shutil.copytree(source, destination)
+
+
+MAX_SDK_METADATA_BYTES = 64 * 1024
+
+
+def _read_archive_bytes(archive):
+    try:
+        with Path(archive).open('rb') as stream:
+            data = stream.read(MAX_ARCHIVE_BYTES + 1)
+    except OSError as error:
+        raise ValueError(f'SDK archive is not readable: {archive}') from error
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise ValueError(f'SDK archive exceeds the {MAX_ARCHIVE_BYTES}-byte limit: {archive}')
+    return data
+
+
+def _read_bounded(stream, limit, archive):
+    chunks = []
+    remaining = limit + 1
+    while remaining > 0:
+        chunk = stream.read(min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    if remaining == 0:
+        raise ValueError(f'SDK archive expands beyond the {limit}-byte limit: {archive}')
+    return b''.join(chunks)
+
+
+def _validate_pax_payload(payload):
+    offset = 0
+    while offset < len(payload):
+        space = payload.find(b' ', offset)
+        if space < 0 or not payload[offset:space].isdigit():
+            raise ValueError('SDK archive has invalid extended-header metadata')
+        length = int(payload[offset:space])
+        if length <= space - offset + 1 or offset + length > len(payload):
+            raise ValueError('SDK archive has invalid extended-header metadata')
+        record = payload[space + 1:offset + length]
+        if not record.endswith(b'\n'):
+            raise ValueError('SDK archive has invalid extended-header metadata')
+        key, separator, _ = record[:-1].partition(b'=')
+        if not separator or not key:
+            raise ValueError('SDK archive has invalid extended-header metadata')
+        try:
+            key_text = key.decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise ValueError('SDK archive has invalid extended-header metadata') from error
+        if key_text == 'size' or key_text.startswith('GNU.sparse'):
+            raise ValueError(f'SDK archive contains unsupported metadata: {key_text}')
+        offset += length
+
+
+def _validate_tar_layout(expanded, archive):
+    if not expanded or len(expanded) % 512 != 0:
+        raise ValueError(f'SDK archive has an invalid tar stream: {archive}')
+    metadata_types = {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
+    member_types = {tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE}
+    zero_block = bytes(512)
+    offset = 0
+    count = 0
+    total = 0
+    end_found = False
+    while offset < len(expanded):
+        block = expanded[offset:offset + 512]
+        if block == zero_block:
+            tail = expanded[offset:]
+            if len(tail) < 1024 or any(tail):
+                raise ValueError('SDK archive has an invalid end-of-archive marker or trailing data')
+            end_found = True
+            break
+        try:
+            info = tarfile.TarInfo.frombuf(block, 'utf-8', 'surrogateescape')
+        except (tarfile.TarError, UnicodeError, ValueError) as error:
+            raise ValueError(f'SDK archive has an invalid tar header at offset {offset}') from error
+        count += 1
+        if count > MAX_ENTRIES:
+            raise ValueError(f'SDK archive contains more than {MAX_ENTRIES} entries: {archive}')
+        size = info.size
+        if size < 0 or size > MAX_MEMBER_BYTES:
+            raise ValueError(f'SDK archive entry exceeds the size limit: {info.name}')
+        if info.type in metadata_types:
+            if size > MAX_SDK_METADATA_BYTES:
+                raise ValueError(f'SDK archive metadata exceeds the size limit: {info.name}')
+        elif info.type in member_types:
+            total += size
+            if total > MAX_UNCOMPRESSED_BYTES:
+                raise ValueError(f'SDK archive expands beyond the {MAX_UNCOMPRESSED_BYTES}-byte limit: {archive}')
+        else:
+            raise ValueError(f'SDK archive contains a nonregular entry: {info.name}')
+        padded = (size + 511) & ~511
+        if offset + 512 + padded > len(expanded):
+            raise ValueError(f'SDK archive is truncated at offset {offset}')
+        if info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE):
+            _validate_pax_payload(expanded[offset + 512:offset + 512 + size])
+        offset += 512 + padded
+    if not end_found:
+        raise ValueError('SDK archive is missing the end-of-archive marker')
+
+
+def _extract_sdk_archive(data, destination, root, archive='<archive>'):
+    if not root or '/' in root or '\\' in root or _canonical_name(root) != root:
+        raise ValueError('SDK archive root is invalid')
+    try:
+        if data.startswith(b'\x1f\x8b'):
+            with gzip.GzipFile(fileobj=io.BytesIO(data), mode='rb') as stream:
+                expanded = _read_bounded(stream, MAX_UNCOMPRESSED_BYTES, archive)
+        else:
+            if len(data) > MAX_UNCOMPRESSED_BYTES:
+                raise ValueError(f'SDK archive expands beyond the {MAX_UNCOMPRESSED_BYTES}-byte limit: {archive}')
+            expanded = data
+        _validate_tar_layout(expanded, archive)
+        names = set()
+        count = 0
+        with tarfile.open(fileobj=io.BytesIO(expanded), mode='r:') as package:
+            for member in package:
+                count += 1
+                if count > MAX_ENTRIES:
+                    raise ValueError(f'SDK archive contains more than {MAX_ENTRIES} entries: {archive}')
+                if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+                    raise ValueError(f'SDK archive contains a nonregular entry: {member.name}')
+                if getattr(member, 'sparse', None) is not None or any(
+                    key == 'size' or key.startswith('GNU.sparse') for key in member.pax_headers
+                ):
+                    raise ValueError(f'SDK archive contains unsupported metadata: {member.name}')
+                canonical = _canonical_name(member.name, directory=member.isdir())
+                if canonical.split('/', 1)[0] != root:
+                    raise ValueError(f'SDK archive has unexpected root: {member.name}')
+                key = unicodedata.normalize('NFC', canonical).casefold()
+                if key in names:
+                    raise ValueError(f'SDK archive contains duplicate entry: {member.name}')
+                names.add(key)
+            if count == 0:
+                raise ValueError('SDK archive is empty')
+        with tarfile.open(fileobj=io.BytesIO(expanded), mode='r:') as package:
+            package.extractall(destination, filter='data')
+    except (OSError, tarfile.TarError, EOFError, zlib.error) as error:
+        raise ValueError(f'SDK archive is not readable: {archive}') from error
+    return Path(destination) / root
+
+
+def _verified_sdk_root(archive, manifest, destination):
+    archive = Path(archive)
+    data = _read_archive_bytes(archive)
+    source = manifest['sources']['sdk']
+    pin = source['archive']
+    digest = hashlib.new(pin['algorithm'], data).hexdigest()
+    if digest != pin['digest']:
+        raise ValueError(f'digest mismatch: {archive}: expected {pin["digest"]}, got {digest}')
+    root = _extract_sdk_archive(data, destination, source['root'], archive)
+    _sdk_source(root)
+    return root
+
+
+@contextmanager
+def _sdk_source_tree(sdk, fetch_sdk):
+    if sdk is not None:
+        _sdk_source(sdk)
+        yield Path(sdk)
+        return
+    if not fetch_sdk:
+        yield None
+        return
+    manifest = fetch.load_manifest()
+    source = manifest['sources']['sdk']
+    archive = fetch.fetch(source['archive'], 'sdk.tar.gz', False, cache=fetch.CACHE)
+    with tempfile.TemporaryDirectory(prefix='fortress-sdk-') as temporary:
+        yield _verified_sdk_root(archive, manifest, Path(temporary))
 
 
 def _archive_target(tags):
@@ -243,15 +426,18 @@ def main(argv=None):
     target.add_argument('--project', type=Path, help='empty destination, or installed project with --sdk or --native-addon')
     target.add_argument('--server-source', type=Path, help='print local server configuration for the pinned source')
     parser.add_argument('--sdk', type=Path, help='add the extracted SDK to the project')
+    parser.add_argument('--fetch-sdk', action='store_true', help='download, verify and install the pinned SDK archive')
     parser.add_argument('--native-addon', type=Path, help='install a validated prebuilt native addon archive')
     parser.add_argument('--native-target', choices=TARGETS, help='native archive target; defaults to the archive manifest')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--max-players', type=int, choices=range(2, 9), default=2)
     parser.add_argument('--route', choices=('mesh', 'relay'), default='mesh', help='initial topology for the local server')
     args = parser.parse_args(argv)
+    if args.sdk is not None and args.fetch_sdk:
+        parser.error('--sdk and --fetch-sdk cannot be combined')
     if args.server_source:
-        if args.sdk or args.native_addon or args.native_target:
-            parser.error('--sdk, --native-addon and --native-target require --project')
+        if args.sdk or args.fetch_sdk or args.native_addon or args.native_target:
+            parser.error('--sdk, --fetch-sdk, --native-addon and --native-target require --project')
         print(json.dumps(server_config(args.server_source, args.port, max_players=args.max_players, route=args.route), indent=2))
         return
     if args.native_target and args.native_addon is None:
@@ -260,32 +446,36 @@ def main(argv=None):
     if project.exists() and not project.is_dir():
         raise ValueError('destination must be an empty directory')
     existing_project = project.is_dir() and any(project.iterdir())
+    has_sdk = args.sdk is not None or args.fetch_sdk
     if existing_project:
         if not (project / 'project.godot').is_file():
             raise ValueError('destination must be an empty directory')
-        if not args.sdk and args.native_addon is None:
+        if not has_sdk and args.native_addon is None:
             raise ValueError('destination must be an empty directory')
-        if args.sdk:
+    if has_sdk:
+        _sdk_destination(project)
+        if args.sdk is not None:
             _sdk_source(args.sdk)
-            _sdk_destination(project)
+    if existing_project:
+        files = resolved = None
         if args.native_addon:
             files, resolved = validate_native_addon(args.native_addon, target=args.native_target)
-            _write_native_addon(project, files, resolved, replace=True)
-        if args.sdk:
-            install_sdk(project, args.sdk)
+        with _sdk_source_tree(args.sdk, args.fetch_sdk) as sdk_source:
+            if args.native_addon:
+                _write_native_addon(project, files, resolved, replace=True)
+            if sdk_source is not None:
+                install_sdk(project, sdk_source)
         return
     files = resolved = None
     if args.native_addon:
         _check_symlink_components(project, Path('project.godot'))
         files, resolved = validate_native_addon(args.native_addon, target=args.native_target)
-    if args.sdk:
-        _sdk_source(args.sdk)
-        _sdk_destination(project)
-    create_project(project, include_runtime=args.native_addon is None)
-    if args.native_addon:
-        _write_native_addon(project, files, resolved, replace=False)
-    if args.sdk:
-        install_sdk(project, args.sdk)
+    with _sdk_source_tree(args.sdk, args.fetch_sdk) as sdk_source:
+        create_project(project, include_runtime=args.native_addon is None)
+        if args.native_addon:
+            _write_native_addon(project, files, resolved, replace=False)
+        if sdk_source is not None:
+            install_sdk(project, sdk_source)
 
 
 if __name__ == '__main__':

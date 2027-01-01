@@ -77,12 +77,13 @@ python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" \
   --native-addon "$TOOLS_DIR/addon.zip"
 ```
 
-Add `--sdk "$TOOLS_DIR/$SDK_ROOT"` to copy the extracted SDK in the same command.
+Add `--fetch-sdk` (or `--sdk /path/to/extracted-sdk` for an already extracted copy)
+to install the pinned SDK in the same command.
 The installer validates the archive's runtime files, attribution, target and host
 architecture before writing. It registers the extension and enables Web extensions
 support only for a Web archive. Repeat with `--native-addon` on an installed example
-project to replace both native addon directories together; omit `--sdk` when the
-SDK is already installed. Use `--native-target` to assert the expected target
+project to replace both native addon directories together; omit the SDK option when
+the SDK is already installed. Use `--native-target` to assert the expected target
 explicitly.
 
 Select **Native / WebRTC** or **Native / relay** and a room size from 2 to 8.
@@ -144,31 +145,31 @@ is missing and name this guide. The [offline scene](offline-example.md) still ru
 "$GODOT" --path "$EXAMPLE_DIR" res://examples/offline/offline.tscn
 ```
 
-Close the editor/game before adding files. Download and verify the optional SDK,
-then install only its addon directory, including its license:
+Close the editor/game before adding files. Install the pinned optional SDK with
+`--fetch-sdk`; it downloads the archive named in `docs/reference/pins.json`, verifies
+its digest, and copies only its `addons/signal_fish` directory, including its license:
 
 ```sh
-SDK_URL="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["url"])')"
-SDK_SHA256="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["digest"])')"
-SDK_ROOT="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["root"])')"
-curl -fL "$SDK_URL" -o "$TOOLS_DIR/sdk.tar.gz"
-echo "$SDK_SHA256  $TOOLS_DIR/sdk.tar.gz" | sha256sum -c -
-tar -xzf "$TOOLS_DIR/sdk.tar.gz" -C "$TOOLS_DIR"
-python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" \
-  --sdk "$TOOLS_DIR/$SDK_ROOT"
+python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" --fetch-sdk
 "$GODOT" --headless --path "$EXAMPLE_DIR" --editor --quit
 ```
 
+The verified archive stays at `.cache/reference/downloads/sdk.tar.gz`, so a later run
+can reuse it offline. To install an already extracted copy instead, pass
+`--sdk /path/to/signal-fish-client-godot-<revision>`. Both paths refuse an existing
+`addons/signal_fish` destination, and `--fetch-sdk` rejects a changed archive before
+writing.
 The pinned SDK needs no editor plugin or autoload. Use an existing compatible SignalFish
 v3 deployment, or build the pinned local server below. Rust is needed only to build that
 separate server; the installed Godot project needs neither Rust nor native WebRTC extensions.
 Local browser ICE uses no STUN/TURN server and proves no public-network connectivity.
 
+Fetch the pinned source archives with digest verification, then build and configure
+the local server:
+
 ```sh
-curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/fc75b0e0622a39d5b1536aae5729b969c18d53ce -o "$TOOLS_DIR/server.tar.gz"
-echo "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e  $TOOLS_DIR/server.tar.gz" | sha256sum -c -
-tar -xzf "$TOOLS_DIR/server.tar.gz" -C "$TOOLS_DIR"
-SERVER_SOURCE="$TOOLS_DIR/signal-fish-server-fc75b0e0622a39d5b1536aae5729b969c18d53ce"
+python3 scripts/reference/fetch.py
+SERVER_SOURCE=".cache/reference/$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["server"]["root"])')"
 rustup toolchain install 1.99.1 --profile minimal
 cargo +1.99.1 build --manifest-path "$SERVER_SOURCE/Cargo.toml" --locked --no-default-features \
   --bin signal-fish-server --target-dir "$TOOLS_DIR/server-target"
