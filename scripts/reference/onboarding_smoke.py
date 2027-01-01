@@ -33,6 +33,9 @@ const SCENES: Array[String] = [
 	"res://examples/integration/integration.tscn",
 	"res://examples/peer/peer.tscn",
 	"res://examples/spectator/spectator.tscn",
+	"res://examples/online/online.tscn",
+	"res://examples/online/replay.tscn",
+	"res://examples/online/diagnostic.tscn",
 ]
 const FRAMES: int = 30
 const SCENE_TICKS: int = 180
@@ -115,6 +118,15 @@ func _started(path: String, node: Node) -> bool:
 		if demo == null or demo.get("host") == null or demo.get("viewer") == null:
 			return false
 		return int(node.get("_code")) == Types.Code.OK and node.get_node_or_null("SpectatorControls") != null
+	if path == "res://examples/online/online.tscn":
+		var controller: RefCounted = node.get("controller") as RefCounted
+		if controller == null or node.get("_status") == null:
+			return false
+		return str(controller.get("state")) == "offline" and node.get("create_button") != null and node.get("join_button") != null
+	if path == "res://examples/online/replay.tscn":
+		return node.get("viewer") != null and node.get("_open_button") != null and node.get("_status") != null
+	if path == "res://examples/online/diagnostic.tscn":
+		return node.get("viewer") != null and node.get("_play") != null and node.get("_status") != null
 	return false
 
 
@@ -150,6 +162,30 @@ func _advanced(path: String, node: Node) -> bool:
 			return false
 		var host_game: RefCounted = loop.get("game") as RefCounted
 		return host_game != null and int(host_game.get("frame")) > 0 and int(game.get("frame")) > 0
+	if path == "res://examples/online/online.tscn":
+		var controller: RefCounted = node.get("controller") as RefCounted
+		var online_status: Label = node.get("_status") as Label
+		if controller == null or online_status == null:
+			return false
+		var online_message: String = str(controller.get("message"))
+		return (
+			str(controller.get("state")) == "offline" and online_message.contains("SignalFish SDK")
+			and online_status.text.contains("Offline") and online_status.text.contains(online_message)
+		)
+	if path == "res://examples/online/replay.tscn":
+		var replay_viewer: RefCounted = node.get("viewer") as RefCounted
+		var replay_status: Label = node.get("_status") as Label
+		if replay_viewer == null or replay_status == null:
+			return false
+		var replay_message: String = str(replay_viewer.get("message"))
+		return replay_message.contains("Open an online or spectator") and replay_status.text.contains(replay_message)
+	if path == "res://examples/online/diagnostic.tscn":
+		var diagnostic_viewer: RefCounted = node.get("viewer") as RefCounted
+		var diagnostic_status: Label = node.get("_status") as Label
+		if diagnostic_viewer == null or diagnostic_status == null:
+			return false
+		var diagnostic_message: String = str(diagnostic_viewer.get("message"))
+		return diagnostic_message.contains("Open a canonical diagnostic") and diagnostic_status.text.contains(diagnostic_message)
 	return false
 """
 

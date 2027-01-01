@@ -41,6 +41,9 @@ if "--editor" in args:
     if not (project / "examples/spectator/spectator.tscn").is_file():
         print("ERROR: spectator example missing from clean project")
         sys.exit(4)
+    if not (project / "examples/online/online.tscn").is_file():
+        print("ERROR: online example missing from clean project")
+        sys.exit(4)
     if (project / "tests").exists() or (project / "scripts").exists():
         print("ERROR: development files leaked into clean project")
         sys.exit(5)
@@ -74,13 +77,21 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def test_smoke_covers_every_staged_example(self) -> None:
-        scenes = re.search(r"const SCENES: Array\[String\] = \[(.*?)\n\]", onboarding_smoke.SMOKE_SCRIPT, re.DOTALL)
+        script = onboarding_smoke.SMOKE_SCRIPT
+        scenes = re.search(r"const SCENES: Array\[String\] = \[(.*?)\n\]", script, re.DOTALL)
         self.assertIsNotNone(scenes)
+        started = script.index("func _started(")
+        advanced = script.index("func _advanced(")
+        started_body = script[started:advanced]
+        advanced_body = script[advanced:]
         for name in clean_project.EXAMPLES:
-            scene = next((ROOT / "examples" / name).glob("*.tscn"))
-            path = f"res://{scene.relative_to(ROOT).as_posix()}"
-            self.assertIn(f'"{path}"', scenes.group(1))
-            self.assertGreaterEqual(onboarding_smoke.SMOKE_SCRIPT.count(f'if path == "{path}":'), 2)
+            staged = sorted((ROOT / "examples" / name).rglob("*.tscn"))
+            self.assertTrue(staged, name)
+            for scene in staged:
+                path = f"res://{scene.relative_to(ROOT).as_posix()}"
+                self.assertIn(f'"{path}"', scenes.group(1))
+                self.assertIn(f'if path == "{path}":', started_body)
+                self.assertIn(f'if path == "{path}":', advanced_body)
 
     def test_clean_project_passes_and_records_two_commands(self) -> None:
         receipt = self.root / "receipts" / "onboarding.json"
@@ -121,7 +132,7 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         build_archive(ROOT, archive)
         report = onboarding_smoke.run(ROOT, fake_engine(self.root), archive=archive)
         self.assertTrue(report["passed"])
-        self.assertEqual(report["files"], 137)
+        self.assertEqual(report["files"], 156)
         self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def test_archive_receipt_digest_comes_from_staged_bytes_not_later_replacement(self) -> None:

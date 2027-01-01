@@ -6,7 +6,7 @@
 
 - Expose relay-to-mesh promotion in the online example and forward the server decision through `FortressOnlineLobby.mesh_promotion_result`. [Online guide](docs/online-example.md#request-mesh-promotion)
 
-- Add a clean-project starter that stages the runtime addon and the offline, integration, peer and spectator examples, optionally from a built addon archive. [Package guide](docs/package.md)
+- Add a clean-project starter that stages the runtime addon and the offline, integration, peer, spectator and online examples, including the offline replay and diagnostic viewers, optionally from a built addon archive. [Package guide](docs/package.md)
 
 - Add `--native-addon` to the clean-project online installer to validate and install a prebuilt native addon archive with the example project. [Native setup](experiments/gdextension/README.md#install-and-use)
 

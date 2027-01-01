@@ -7,7 +7,7 @@ godot --path . examples/peer/peer.tscn
 ```
 
 To create a clean project with the runtime addon and the offline, integration,
-peer and spectator examples, run from the repository root:
+peer, spectator and online examples, run from the repository root:
 
 ```sh
 python3 scripts/reference/clean_project.py --project /path/to/new-project

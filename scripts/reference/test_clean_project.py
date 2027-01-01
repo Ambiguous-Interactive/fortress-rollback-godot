@@ -45,6 +45,8 @@ class CleanProjectTests(unittest.TestCase):
         actual = {path.relative_to(project).as_posix() for path in project.rglob("*") if path.is_file()}
         self.assertEqual(actual, expected)
         self.assertIn("examples/spectator/spectator.tscn", actual)
+        for scene in ("examples/online/online.tscn", "examples/online/replay.tscn", "examples/online/diagnostic.tscn"):
+            self.assertIn(scene, actual)
         self.assertEqual(report["runtime_files"], len(runtime))
         self.assertEqual(report["example_files"], len(example_inventory()))
         self.assertEqual(report["files"], len(expected))
