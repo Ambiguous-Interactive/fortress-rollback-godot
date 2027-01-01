@@ -148,7 +148,7 @@ def validate_room(result, mode):
             direct = start['direct'].get(str(sender_slot))
             require(isinstance(direct, dict) and isinstance(direct.get('wire'), str),
                     'incomplete initial direct play')
-            validate_packet(direct['wire'], owners[sender_slot], peer_histories=after_histories, receiver=start['slot'])
+            validate_packet(direct['wire'], before_map[sender_slot], peer_histories=before_histories, receiver=start['slot'])
         require(teardown == {'channels': 9, 'channels_closed': 9, 'connections': teardown['connections'],
                              'connections_closed': teardown['connections'], 'ice_closed': teardown['connections'],
                              'websockets': 1, 'websockets_closed': 1} and teardown['connections'] >= 3, 'incomplete physical teardown')
