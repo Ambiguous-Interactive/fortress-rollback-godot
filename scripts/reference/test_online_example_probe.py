@@ -17,7 +17,7 @@ from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, SP
                                   StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
-                                  validate_online_mesh, validate_wide_mesh, validate_wide_mesh_reuse, wide_mesh_route_checks)
+                                  validate_held_input, validate_online_mesh, validate_wide_mesh, validate_wide_mesh_reuse, wide_mesh_route_checks)
 from wide_mesh_fixture import receipt, uuid
 from online_diagnostics import game_checksum, validate_trace_history
 from test_online_diagnostics import diagnostic_download, trace_evidence
@@ -1022,6 +1022,37 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         changed['after'][0]['snapshots']['272'] = '00'
         with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
             validate_wide_mesh(changed, 4, role='healthy')
+        missing_sparse = copy.deepcopy(long)
+        for peer in missing_sparse['after']:
+            peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) < DENSE_SNAPSHOT_FRAMES}
+        with self.assertRaisesRegex(ValueError, 'omitted post-window canonical checkpoints'):
+            validate_wide_mesh(missing_sparse, 4, role='healthy')
+        unobserved_ack = copy.deepcopy(long)
+        raw = bytearray.fromhex(unobserved_ack['after'][0]['direct']['0'])
+        struct.pack_into('<i', raw, 48, len(unobserved_ack['after'][0]['inputs']))
+        unobserved_ack['after'][0]['direct']['0'] = raw.hex()
+        with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
+            validate_wide_mesh(unobserved_ack, 4, role='healthy')
+        unobserved_status = copy.deepcopy(long)
+        raw = bytearray.fromhex(unobserved_status['after'][0]['direct']['0'])
+        struct.pack_into('<i', raw, 58, len(unobserved_status['after'][0]['inputs']))
+        unobserved_status['after'][0]['direct']['0'] = raw.hex()
+        with self.assertRaisesRegex(ValueError, 'delayed input status invalid'):
+            validate_wide_mesh(unobserved_status, 4, role='healthy')
+        sparse_cadence = copy.deepcopy(long)
+        for peer in sparse_cadence['before']:
+            peer['confirmed'] = DENSE_SNAPSHOT_FRAMES - 1
+        self.assertEqual(validate_wide_mesh(sparse_cadence, 4, role='healthy'), 1036)
+        boundary = receipt(after_confirmed=MAX_OBSERVED_FRAMES - 1)
+        self.assertEqual(len(boundary['after'][0]['inputs']), MAX_OBSERVED_FRAMES)
+        self.assertEqual(validate_wide_mesh(boundary, 4, role='healthy'), 3008)
+        with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
+            validate_held_input(long['after'][0]['direct']['0'], long['after'][0], long['after'][0], minimum_inputs=24, players=4)
+        self.assertEqual(
+            validate_held_input(long['after'][0]['direct']['0'], long['after'][0], long['after'][0],
+                                minimum_inputs=24, players=4, max_frames=MAX_OBSERVED_FRAMES, frame_limit=302),
+            (288, 12),
+        )
 
     def test_bridge_wide_capture_constants_match_the_probe(self):
         source = (ROOT / 'scripts/reference/browser/online_bridge.gd').read_text(encoding='utf-8')

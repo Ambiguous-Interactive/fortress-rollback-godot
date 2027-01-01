@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from browser.webrtc_runner import run_browser
-from online_example_probe import expected_states, validate_held_input
+from online_example_probe import MAX_OBSERVED_FRAMES, expected_states, validate_held_input
 from wire import decode_relay_carrier
 
 MODES = ('healthy', 'cut', 'watch-disabled')
@@ -36,13 +36,14 @@ def validate_identity(current, original):
             'mesh plan changed')
 
 
-def validate_packet(wire, donor, frame=None):
-    first, count = validate_held_input(wire, donor, donor, minimum_inputs=8, players=4)
+def validate_packet(wire, donor, frame=None, frame_limit=MAX_OBSERVED_FRAMES):
+    first, count = validate_held_input(wire, donor, donor, minimum_inputs=8, players=4,
+                                       max_frames=MAX_OBSERVED_FRAMES, frame_limit=frame_limit)
     require(frame is None or first <= frame < first + count, 'packet omits the missing original frame')
     return first + count - 1
 
 
-def validate_repair(after, donor, release, pending):
+def validate_repair(after, donor, release, pending, frame_limit=MAX_OBSERVED_FRAMES):
     frame = pending['frame']
     sample = after[0]
     carrier = sample.get('relay_repair', {})
@@ -54,7 +55,7 @@ def validate_repair(after, donor, release, pending):
     header = '4653523101' + sample['session_id'] + source + sample['uuid'].replace('-', '')
     require(sender == source and envelope[:106] == header, 'repair carrier was not private and addressed')
     wire = envelope[114:]
-    validate_packet(wire, donor, frame)
+    validate_packet(wire, donor, frame, frame_limit)
     require(wire[64:80] == pending['wire'][64:80], 'repair packet changed the donor connection identity')
     repair = sample['turn_repair']
     require(repair.get('accepted') is True and repair['slot'] == donor['slot'] and repair['frame'] == frame and repair['wire'] == wire
@@ -73,6 +74,7 @@ def validate_room(result, mode):
     require(len(roster) == 4 and set(owners) == set(range(4)) and len({row['session_id'] for row in before}) == 1
             and len({row['room_id'] for row in before}) == 1, 'four-seat room or session roster differs')
     original = [owners[slot]['inputs'] for slot in range(4)]
+    frame_limit = max(map(len, original))
     expected = expected_states(original, min(map(len, original)))
     pending = result['pending']
     missing = pending['frame']
@@ -82,7 +84,7 @@ def validate_room(result, mode):
             and pending['boundary'] != expected[missing + 1] and pending['held'] > 0
             and pending['held_us'] <= pending['us'] < release[0]['us'] < pending['held_us'] + 1200000,
             'correction was not pending when the TURN action began')
-    validate_packet(pending['wire'], donor, missing)
+    validate_packet(pending['wire'], donor, missing, frame_limit)
 
     comparisons = 0
     for index, (start, action, end, teardown) in enumerate(zip(before, release, after, result['teardown'], strict=True)):
@@ -123,19 +125,19 @@ def validate_room(result, mode):
             for peer in after:
                 if peer['uuid'] in unaffected:
                     received = end['direct'][str(peer['slot'])]
-                    require(received['us'] > action['us'] and validate_packet(received['wire'], peer) > max(result['frontiers']),
+                    require(received['us'] > action['us'] and validate_packet(received['wire'], peer, frame_limit=frame_limit) > max(result['frontiers']),
                             'unaffected link carried only pre-cut direct input')
         else:
             require(not end['mesh_observation']['relay_peers_seen'] and not end['turn_repair'], 'disabled watch admitted relay')
     if mode == 'cut':
         require(after[0]['restores'] > pending['restores'], 'play resumed without a rollback restore')
-        validate_repair(after, donor, release[0], pending)
+        validate_repair(after, donor, release[0], pending, frame_limit)
     elif mode == 'healthy':
         sample = after[0]
         direct = sample.get('direct_repair', {})
         require(not sample.get('relay_repair') and not sample['turn_repair'] and direct.get('us', -1) > release[0]['us']
                 and sample['restores'] > pending['restores'], 'healthy room did not repair through the intact TURN route')
-        validate_packet(direct['wire'], donor, missing)
+        validate_packet(direct['wire'], donor, missing, frame_limit)
     else:
         sample = after[0]
         require(sample['state'] == 'failed' and sample['confirmed'] < missing

@@ -3,7 +3,8 @@ from copy import deepcopy
 import hashlib
 import struct
 
-from online_example_probe import INPUT_DELAY, MIXED_BROWSER_INPUT_BOUNDARY, expected_states, relay_input_carrier, validate_held_input
+from online_example_probe import (INPUT_DELAY, MAX_OBSERVED_FRAMES, MIXED_BROWSER_INPUT_BOUNDARY, expected_states,
+                                  relay_input_carrier, validate_held_input)
 from wire import INPUT_HEADER
 
 WIDE_MESH_SILENCE_US = 1200000
@@ -129,6 +130,7 @@ def validate_suspended_mesh(result, *, silent):
             and all(len({peer[key] for peer in after}) == 1 for key in ('session_id', 'room', 'room_id')), 'changed suspended room roster')
     histories = [owners[slot]['inputs'] for slot in range(4)]
     common = min(map(len, histories))
+    frame_limit = max(map(len, histories))
     canonical = expected_states(histories, common)
     cut = _validate_gap(result['suspension'], before, during)
     _validate_wait(result, before)
@@ -175,7 +177,8 @@ def validate_suspended_mesh(result, *, silent):
             for slot in remotes - carriers:
                 direct = phase['direct'].get(str(slot))
                 require(direct, 'missing original direct input')
-                first, count = validate_held_input(direct, owners[slot], owners[slot], minimum_inputs=24, players=4)
+                first, count = validate_held_input(direct, owners[slot], owners[slot], minimum_inputs=24, players=4,
+                                                   max_frames=MAX_OBSERVED_FRAMES, frame_limit=frame_limit)
                 require(phase is start or _covers_snapshot(first, count, snapshots, fence),
                         'original direct channel carried no input in a post-fence canonical snapshot')
             require(set(phase['relay']) <= {uuid.replace('-', '') for uuid in allowed},
@@ -184,7 +187,8 @@ def validate_suspended_mesh(result, *, silent):
                 donor = owners[slot]['uuid'].replace('-', '')
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
-                source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
+                source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4, max_frames=MAX_OBSERVED_FRAMES,
+                                                                    frame_limit=frame_limit)
                 require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
             require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= 4)

@@ -28,8 +28,10 @@ def _history(slot, frames):
     return [(frame * 17 + slot * 31 + 1) & 15 for frame in range(frames)]
 
 
-def _held_input(slot, history, start, count, players=COUNT, *, ack=-1, received=250):
+def _held_input(slot, history, start, count, players=COUNT, *, ack=-1, received=None):
     """One direct input packet in the shipped v3 layout `validate_held_input` reads."""
+    if received is None:
+        received = min(250, len(history) - 1)
     raw = bytearray(INPUT_HEADER)
     raw += bytes.fromhex('a1' * 16)
     raw += hashlib.sha256(uuid(slot).encode('ascii')).digest()[:8]
@@ -45,7 +47,7 @@ def _held_input(slot, history, start, count, players=COUNT, *, ack=-1, received=
 
 def _sampled(states, confirmed):
     """Canonical rows the validator may compare: every boundary row plus later samples."""
-    if confirmed > DENSE_SNAPSHOT_FRAMES:
+    if confirmed >= DENSE_SNAPSHOT_FRAMES:
         rows = {str(frame): states[frame] for frame in range(DENSE_SNAPSHOT_FRAMES)}
         rows.update({str(frame): states[frame]
                      for frame in range(DENSE_SNAPSHOT_FRAMES, confirmed, SPARSE_SNAPSHOT_INTERVAL)})
@@ -118,7 +120,7 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', after_confir
         raise ValueError('a warmup relay trigger is receive_silence or plan_revision')
     if not BEFORE_CONFIRMED <= after_confirmed < MAX_OBSERVED_FRAMES:
         raise ValueError('a wide-mesh fixture confirmation must fit the observed frame window')
-    history_frames = max(AFTER_CONFIRMED + 2, after_confirmed + 2)
+    history_frames = min(MAX_OBSERVED_FRAMES, max(AFTER_CONFIRMED + 2, after_confirmed + 2))
     histories = [_history(slot, history_frames) for slot in range(COUNT)]
     states = expected_states(histories, after_confirmed)
     watcher, remote = warmup_relay if warmup_relay is not None else (None, None)
@@ -126,9 +128,9 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', after_confir
         if not 0 <= watcher < COUNT or not 0 <= remote < COUNT or watcher == remote:
             raise ValueError('a warmup relay transition names two distinct seats')
     before_direct = {str(peer): _held_input(peer, histories[peer], 0, 12) for peer in range(COUNT)}
-    long = after_confirmed > DENSE_SNAPSHOT_FRAMES
+    long = after_confirmed >= DENSE_SNAPSHOT_FRAMES
     ack = after_confirmed - 1 if long else -1
-    received = after_confirmed - 2 if long else 250
+    received = after_confirmed - 2 if long else None
     after_direct = {
         str(peer): _held_input(peer, histories[peer], after_confirmed - 12, 12, ack=ack, received=received)
         for peer in range(COUNT)
