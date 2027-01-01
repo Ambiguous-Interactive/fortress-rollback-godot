@@ -62,13 +62,13 @@ def validate_observed_snapshots(stage, expected, *, omitted, diverged):
     if type(confirmed) is not int:
         raise ValueError(diverged)
     ceiling = stage.get('snapshot_ceiling')
-    if confirmed <= 0:
-        if type(ceiling) is not int or ceiling != -1:
-            raise ValueError(diverged)
+    if type(ceiling) is not int:
+        raise ValueError(diverged)
+    if ceiling == -1 and (confirmed <= 0 or stage.get('state') == 'failed'):
         required = set()
+    elif confirmed <= 0 or not 0 <= ceiling < confirmed:
+        raise ValueError(diverged)
     else:
-        if type(ceiling) is not int or not 0 <= ceiling < confirmed:
-            raise ValueError(diverged)
         required = {frame for frame in range(ceiling + 1) if snapshot_retained(frame)}
     if not required <= parsed.keys():
         raise ValueError(omitted)
@@ -1279,6 +1279,9 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                     or type(confirmed) is not int or not -1 <= confirmed < len(inputs)):
                 raise ValueError('wide mesh stage history does not cover its frontier')
         stage_peers[phase] = mapping
+    for earlier, later in zip(phases, phases[1:]):
+        if any(len(stage_peers[earlier][slot]['inputs']) > len(stage_peers[later][slot]['inputs']) for slot in slots):
+            raise ValueError('wide mesh stage history does not cover its frontier')
     common = min(map(len, histories))
     expected = expected_states(histories, common)
     comparisons = 0

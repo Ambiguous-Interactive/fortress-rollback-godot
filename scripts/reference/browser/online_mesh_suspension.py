@@ -99,7 +99,13 @@ def _validate_gap(evidence, before, during):
 
 
 def _covers_snapshot(first, count, snapshots, fence):
-    return any(fence < frame - 1 and first <= frame - 1 < first + count for frame in snapshots)
+    latest = max(snapshots, default=-1)
+    post_fence = range(max(first, fence + 1), first + count)
+    if not post_fence:
+        return False
+    if latest <= fence:
+        return True
+    return any(frame < latest for frame in post_fence)
 
 
 def stage_retained_checkpoints(previous, fence, confirmed, ceiling):
@@ -157,6 +163,9 @@ def validate_suspended_mesh(result, *, silent):
             require(isinstance(inputs, list) and len(inputs) <= MAX_OBSERVED_FRAMES
                     and inputs == tail[:len(inputs)] and type(confirmed) is int and -1 <= confirmed < len(inputs),
                     'suspended mesh stage history does not cover its frontier')
+    for earlier, later in (('start', 'fallback'), ('fallback', 'end')):
+        require(all(len(phase_maps[earlier][slot]['inputs']) <= len(phase_maps[later][slot]['inputs']) for slot in owners),
+                'suspended mesh stage history does not cover its frontier')
     cut = _validate_gap(result['suspension'], before, during)
     _validate_wait(result, before)
     comparisons = 0

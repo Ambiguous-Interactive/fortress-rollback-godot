@@ -133,8 +133,11 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', before_confi
     long = after_confirmed >= DENSE_SNAPSHOT_FRAMES
     ack = after_confirmed - 1 if long else -1
     received = after_confirmed - 2 if long else None
+    after_start = after_confirmed - 12
+    if after_start + 12 <= before_confirmed + 1:
+        after_start = before_confirmed - 10
     after_direct = {
-        str(peer): _held_input(peer, histories[peer], after_confirmed - 12, 12, ack=ack, received=received)
+        str(peer): _held_input(peer, histories[peer], after_start, 12, ack=ack, received=received)
         for peer in range(COUNT)
     }
     # One physical channel per peer, stable across every stage of the room.

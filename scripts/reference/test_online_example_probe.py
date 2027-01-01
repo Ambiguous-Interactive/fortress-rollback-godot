@@ -19,7 +19,7 @@ from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, MI
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
                                   validate_held_input, validate_online_mesh, validate_wide_mesh, validate_wide_mesh_reuse, wide_mesh_route_checks)
-from wide_mesh_fixture import receipt, uuid
+from wide_mesh_fixture import AFTER_CONFIRMED, receipt, uuid
 from online_diagnostics import game_checksum, validate_trace_history
 from test_online_diagnostics import diagnostic_download, trace_evidence
 from online_install import ROOT, create_project, install_sdk, server_config
@@ -1111,6 +1111,10 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertEqual(validate_wide_mesh(boundary, 4, role='healthy'), 3016)
         minimum = receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY + 1)
         self.assertEqual(validate_wide_mesh(minimum, 4, role='healthy'), 172)
+        adjacent = receipt(before_confirmed=AFTER_CONFIRMED - 1, after_confirmed=AFTER_CONFIRMED)
+        self.assertEqual(validate_wide_mesh(adjacent, 4, role='healthy'), 380)
+        adjacent_long = receipt(before_confirmed=299, after_confirmed=300)
+        self.assertEqual(validate_wide_mesh(adjacent_long, 4, role='healthy'), 2072)
         with self.assertRaisesRegex(ValueError, 'must exceed its input boundary'):
             receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY)
         with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
@@ -1125,10 +1129,12 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
     # fails_when=they demand unsaved frames or skip producer-retained sparse checkpoints;
     # seam=shared checkpoint windows
     def test_long_room_repair_and_suspension_windows_follow_producer_retention(self):
-        from browser.online_mesh_suspension import stage_retained_checkpoints
+        from browser.online_mesh_suspension import _covers_snapshot, stage_retained_checkpoints
         from browser.online_turn_mesh import repair_window_checkpoints
+        from online_example_probe import validate_observed_snapshots
         self.assertEqual(repair_window_checkpoints(250, 1000), [251, 252, 253, 254, 255, 256])
         self.assertEqual(repair_window_checkpoints(255, 1000), [256])
+        self.assertEqual(repair_window_checkpoints(256, 1000), [])
         self.assertEqual(repair_window_checkpoints(300, 1000), [304])
         self.assertEqual(repair_window_checkpoints(300, 302), [])
         self.assertEqual(stage_retained_checkpoints(256, 256, 300, 299), [272, 288])
@@ -1136,6 +1142,15 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertEqual(len(stage_retained_checkpoints(-1, -1, 48, 47)), 48)
         self.assertEqual(stage_retained_checkpoints(-1, -1, 300, 299),
                          [*range(256), 256, 272, 288])
+        sparse = {**{frame: 'aa' for frame in range(256)}, 256: 'aa', 272: 'aa', 288: 'aa', 304: 'aa'}
+        self.assertTrue(_covers_snapshot(298, 4, sparse, 300))
+        self.assertFalse(_covers_snapshot(290, 5, sparse, 300))
+        self.assertFalse(_covers_snapshot(304, 4, sparse, 300))
+        failed = {'confirmed': 30, 'state': 'failed', 'snapshot_ceiling': -1, 'snapshots': {}}
+        self.assertEqual(validate_observed_snapshots(failed, {}, omitted='omitted', diverged='diverged'), {})
+        failed['snapshots'] = {'0': 'aa'}
+        with self.assertRaisesRegex(ValueError, 'diverged'):
+            validate_observed_snapshots(failed, {}, omitted='omitted', diverged='diverged')
 
     def test_bridge_wide_capture_constants_match_the_probe(self):
         source = (ROOT / 'scripts/reference/browser/online_bridge.gd').read_text(encoding='utf-8')

@@ -98,6 +98,8 @@ def validate_room(result, mode):
             require(isinstance(inputs, list) and len(inputs) <= MAX_OBSERVED_FRAMES
                     and inputs == tail[:len(inputs)] and type(confirmed) is int and -1 <= confirmed < len(inputs)
                     and confirmed < common, 'online TURN stage history does not cover its frontier')
+    require(all(len(before_map[slot]['inputs']) <= len(owners[slot]['inputs']) for slot in range(4)),
+            'online TURN stage history does not cover its frontier')
     before_histories = {slot: before_map[slot]['inputs'] for slot in range(4)}
     after_histories = {slot: owners[slot]['inputs'] for slot in range(4)}
     pending = result['pending']
@@ -156,7 +158,7 @@ def validate_room(result, mode):
             require(end['state'] == 'playing' and not end['failure'] and end['terminal_reason'] == 0
                     and end['confirmed'] >= max(result['frontiers'] + [pending['predicted']]) + 12, 'play did not advance beyond the cut')
             checkpoints = repair_window_checkpoints(missing, end['snapshot_ceiling'])
-            require(checkpoints and all(end_snapshots.get(frame) == expected.get(frame) for frame in checkpoints),
+            require(all(end_snapshots.get(frame) == expected.get(frame) for frame in checkpoints),
                     'repaired canonical boundary or later frames missing')
             direct_senders = {peer['uuid'] for peer in before if str(peer['slot']) in end['direct']}
             require(direct_senders == unaffected, 'post-action direct traffic contains the wrong links')
