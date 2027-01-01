@@ -430,7 +430,7 @@ class ReferenceContracts(unittest.TestCase):
                 native_online_runner.validate_cell({**evidence, 'browser_peers': wrong}, 'mesh-startup', 4, pair)
 
     def test_stun_readiness_requires_a_udp_binding(self):
-        # Value: protects=STUN evidence; fails_when=TCP-only, delayed UDP startup or fake mapped address qualifies; why_new=browser STUN fixture; seam=actual socket
+        # Value: protects=STUN evidence; fails_when=TCP-only, delayed UDP startup, silent UDP or fake mapped address qualifies; why_new=browser STUN fixture; seam=actual socket
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             script = f'#!{sys.executable}\n' + r'''
@@ -443,6 +443,9 @@ with socket.create_server(address) as server, socket.socket(type=socket.SOCK_DGR
             time.sleep(0.5)
         udp.bind(address)
         server.accept()[0].close()
+        if sys.argv[0].endswith("silent-udp"):
+            while True:
+                server.accept()[0].close()
         request, sender = udp.recvfrom(2048)
         mapped = struct.pack("!BBHI", 0, 1, sender[1] ^ 0x2112, int(ipaddress.IPv4Address(sender[0])) ^ 0x2112A442)
         if sys.argv[0].endswith("empty-mapping"):
@@ -455,7 +458,7 @@ with socket.create_server(address) as server, socket.socket(type=socket.SOCK_DGR
         server.accept()[0].close()
 '''
             with patch.object(stun_fixture, 'stun_address', return_value='127.0.0.1'):
-                for name in ('tcp-only', 'empty-mapping', 'wrong-mapping', 'valid-mapping', 'delayed-udp'):
+                for name in ('tcp-only', 'empty-mapping', 'wrong-mapping', 'valid-mapping', 'delayed-udp', 'silent-udp'):
                     with self.subTest(name=name):
                         tool = root / name
                         tool.write_text(script, encoding='utf-8')

@@ -229,7 +229,7 @@ func _all_peer_watch(context: RefCounted) -> void:
 	U.new().destroy(fixture)
 
 
-# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll or hidden
+# Value: protects=the direct quality proof freshness window; fails_when=a drained poll or hidden
 # receipt extends a stale proof past one silence window from probe dispatch;
 # why_new=Nightly 52441415642 rejected a promotion whose last raw reply was 1.4 s old;
 # seam=production poll path
@@ -254,19 +254,64 @@ func _quality_proof_age(context: RefCounted) -> void:
 		context.equal(fallback.enqueue_batch([second]), F.Code.OK, "own the direct probe report")
 		context.equal(fallback.poll(140).code, F.Code.OK, "second report probes the original channel")
 		context.equal(direct.probe_packets_sent, 1, "direct probe used the original channel")
+		# Poll 160 reports a drained socket after the raw reply at 141, but the
+		# transport exposes that reply only at poll 230. The old anchor used 160.
 		context.equal(fallback.poll(160).code, F.Code.OK, "drain a poll before the reply is visible")
-		direct.deliver_reply(second_token, 230)
+		direct.deliver_reply(second_token, 230, 141 if mode == "delayed_exposure" else 230)
 		var receipt_poll_us: int = 240 if mode == "expired_probe" else 234
 		context.equal(fallback.poll(receipt_poll_us).code, F.Code.OK, "poll receipt processes the reply")
 		context.equal(fallback.status().relay_peers, [uuid], "reply processing alone does not promote")
 		var promotion_us: int = 239 if mode == "fresh_dispatch" else (240 if mode == "dispatch_boundary" else 250)
+		if mode == "delayed_exposure":
+			context.equal(promotion_us - direct.reply_arrived_us >= 100, true, "delayed exposure hides a stale raw reply")
 		context.equal(fallback.poll(promotion_us).code, F.Code.OK, "service the promotion poll")
 		var expected: Array = [] if mode == "fresh_dispatch" else [uuid]
 		context.equal(fallback.status().relay_peers, expected, "promotion respects the dispatch freshness anchor: " + mode)
 		U.new().destroy(fixture)
+	_proof_grace(context)
 
 
-func _proof_fixture(context: RefCounted) -> Dictionary:
+# Value: protects=restoration progress under the production readiness grace; fails_when=proof
+# refresh stops during the grace and a fresh dispatch can never promote; seam=production poll path
+func _proof_grace(context: RefCounted) -> void:
+	var fixture: Dictionary = _proof_fixture(context, 50)
+	var fallback: F = fixture.fallback
+	var direct: ProofDirect = fixture.direct
+	var uuid: String = M.V
+	context.equal(fallback.poll(0).code, F.Code.OK, "grace arm the direct watch")
+	context.equal(fallback.poll(100).code, F.Code.OK, "grace local service gap selects relay")
+	var tokens: Array[PackedByteArray] = []
+	for value: int in range(1, 5):
+		var token: PackedByteArray = PackedByteArray([value])
+		token.resize(16)
+		tokens.append(token)
+	var first: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(tokens[0]))
+	context.equal(fallback.enqueue_batch([first]), F.Code.OK, "grace own the first report")
+	context.equal(fallback.poll(120).code, F.Code.OK, "grace first report stays on relay")
+	var second: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(tokens[1]))
+	context.equal(fallback.enqueue_batch([second]), F.Code.OK, "grace own the first probe")
+	context.equal(fallback.poll(140).code, F.Code.OK, "grace first probe dispatch")
+	context.equal(fallback.poll(160).code, F.Code.OK, "grace drain before the reply")
+	direct.deliver_reply(tokens[1], 230)
+	context.equal(fallback.poll(234).code, F.Code.OK, "grace accept the initial proof")
+	context.equal(fallback.poll(235).code, F.Code.OK, "grace start the readiness clock")
+	context.equal(fallback.status().relay_peers, [uuid], "grace holds relay during the readiness window")
+	var third: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(tokens[2]))
+	context.equal(fallback.enqueue_batch([third]), F.Code.OK, "grace own a refresh report")
+	context.equal(fallback.poll(245).code, F.Code.OK, "grace refresh report stays on relay")
+	var fourth: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(tokens[3]))
+	context.equal(fallback.enqueue_batch([fourth]), F.Code.OK, "grace own the refreshed probe")
+	context.equal(fallback.poll(250).code, F.Code.OK, "grace dispatch the refreshed probe")
+	direct.deliver_reply(tokens[3], 251)
+	context.equal(fallback.poll(255).code, F.Code.OK, "grace accept the refreshed proof")
+	context.equal(fallback.poll(270).code, F.Code.OK, "grace service before readiness elapses")
+	context.equal(fallback.status().relay_peers, [uuid], "grace keeps relay until readiness elapses")
+	context.equal(fallback.poll(285).code, F.Code.OK, "grace promotion poll")
+	context.equal(fallback.status().relay_peers, [], "a later direct probe restores after the readiness grace")
+	U.new().destroy(fixture)
+
+
+func _proof_fixture(context: RefCounted, restore_after_us: int = 0) -> Dictionary:
 	var fixture: Dictionary = U.new().build(context)
 	var fallback: F = fixture.fallback
 	fallback.detach()
@@ -280,7 +325,7 @@ func _proof_fixture(context: RefCounted) -> Dictionary:
 	var direct: ProofDirect = ProofDirect.new()
 	var options: F.Options = F.Options.new()
 	options.direct_silence_us = 100
-	options.restore_after_us = 0
+	options.restore_after_us = restore_after_us
 	options.probe_silent_channels = true
 	context.equal(fallback.configure(direct, relay, fixture.membership, fixture.adapter, fixture.peer, options), F.Code.OK, "configure the scripted proof fixture")
 	fixture.direct = direct
@@ -540,11 +585,14 @@ class ProofDirect:
 	var channel_id: int = 7
 	var reply_token: PackedByteArray = PackedByteArray()
 	var reply_at_us: int = -1
+	var reply_arrived_us: int = -1
 	var reply_consumed: bool = false
 	var observed_reply: bool = false
 	var primary_sends: int = 0
 	var probe_sends: int = 0
 	var probe_packets_sent: int = 0
+	# Scripted direct polls report drained so the pre-fix anchor sees the hidden-receipt path.
+	var drained: bool = true
 
 
 	func matches_session(_membership, _adapter, _peer) -> bool:
@@ -599,9 +647,10 @@ class ProofDirect:
 		return false
 
 
-	func deliver_reply(token: PackedByteArray, at_us: int) -> void:
+	func deliver_reply(token: PackedByteArray, at_us: int, arrived_at_us: int = -1) -> void:
 		reply_token = token.duplicate()
 		reply_at_us = at_us
+		reply_arrived_us = at_us if arrived_at_us < 0 else arrived_at_us
 		reply_consumed = false
 
 
@@ -611,6 +660,10 @@ class ProofDirect:
 
 	func receive_blocked() -> bool:
 		return false
+
+
+	func receive_drained() -> bool:
+		return drained
 
 
 	func idle() -> bool:

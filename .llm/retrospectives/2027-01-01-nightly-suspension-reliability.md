@@ -36,9 +36,9 @@
 | # | Action | Where it landed | Verified by |
 | --- | --- | --- | --- |
 | 1 | Anchor direct proof freshness at `silent.sent_at` and delete the received-drained tracking/query. | `addons/fortress_rollback/transport/signalfish_fallback.gd`, `addons/fortress_rollback/transport/signalfish_webrtc.gd` | `quality_proof_age` green twice; 65 focused fallback/WebRTC cases passed twice per pin on 4.3 and 4.7.2; `make gate`. |
-| 2 | Pin dispatch freshness boundary, delayed-exposure rejection and expired-probe rejection through the real fallback poll. | `tests/unit/test_signalfish_fallback_failure.gd`, `tests/unit/test_signalfish_webrtc.gd` | Red on old anchor at `dispatch_boundary` and `delayed_exposure`; green 96 assertions per repeat. |
-| 3 | Resend the STUN Binding request until the two-second deadline, retrying startup OSErrors while keeping the existing mapped-address validation. | `scripts/reference/browser/local_stun.py` | `test_stun_readiness_requires_a_udp_binding` passes tcp-only, empty/wrong mapping, valid and delayed-udp cases. |
-| 4 | Add the delayed-UDP startup socket control. | `scripts/reference/test_fetch.py` | Red with `ConnectionRefusedError` on the old single probe, green after retry. |
+| 2 | Pin dispatch freshness boundary, hidden-receipt delayed-exposure rejection, expired-probe rejection and proof refresh across a realistic readiness grace through the real fallback poll. | `tests/unit/test_signalfish_fallback_failure.gd`, `tests/unit/test_signalfish_webrtc.gd` | Red on old anchor at `dispatch_boundary` and `delayed_exposure`; green 126 assertions per repeat on both pins. |
+| 3 | Resend the STUN Binding request until the two-second deadline, retrying startup OSErrors while keeping the existing mapped-address validation. | `scripts/reference/browser/local_stun.py` | `test_stun_readiness_requires_a_udp_binding` passes tcp-only, empty/wrong mapping, valid, delayed-udp and silent-udp cases. |
+| 4 | Add delayed-UDP and silent-UDP socket controls. | `scripts/reference/test_fetch.py` | Red with `ConnectionRefusedError` on the old single probe, green after retry; silent-udp covers the bounded timeout path. |
 | 5 | Document dispatch freshness, UDP STUN readiness wait, changelog and knowledge rows. | `docs/signalfish-fallback.md`, `docs/signalfish-webrtc.md`, `CHANGELOG.md`, `.llm/knowledge/transport-tooling.md` | `make lint-source`, `make lint-llm`, `make check-journeys`. |
 
 ## Prune Ledger
