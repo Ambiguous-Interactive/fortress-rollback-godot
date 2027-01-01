@@ -40,15 +40,23 @@ exercises both match lifetimes in exported browsers.
 ### Request mesh promotion
 
 A GDScript WebRTC match on a server-issued relay plan can request a switch to
-mesh. An integration can call `FortressOnlineLobby.promote_to_mesh()` on the
-room creator's active lobby. The SDK and server must negotiate
-`room_operation_ids`. `OK` means the SDK sent the request. Listen to its
-`mesh_promotion_result` signal for the server's decision.
+mesh. In the online example, the room creator presses **Request mesh** while
+the match plays on relay; the status line reports the pending request and the
+server's acceptance or refusal reason. An integration can call
+`FortressOnlineLobby.can_promote_to_mesh()` to enable the same control and
+`FortressOnlineLobby.promote_to_mesh()` on the room creator's active lobby.
+The SDK and server must negotiate `room_operation_ids`. `OK` means the SDK
+sent the request. Connect `FortressOnlineLobby.mesh_promotion_result(result)`
+for the server decision: `SessionPromoted` carries the accepted generation and
+`OperationFailed` carries the refusal reason.
 
 The relay carries gameplay while the accepted WebRTC plan connects. The same
 match switches each link to direct as it becomes ready. If a seat lacks WebRTC
 support, the server refuses the request and the match continues on relay.
-Rooms opened in **GDScript / relay** mode stay on relay.
+Rooms opened in **GDScript / relay** mode stay on relay, and a room that is
+already on mesh has nothing to promote. Leaving or replacing the room clears a
+pending request; the pinned SDK keeps its own request pending until the room
+lifetime ends, so the lobby has no separate timeout.
 
 ## Try the native backend
 
@@ -627,10 +635,10 @@ Each seat checks the canonical state after each of the first 40 original input
 rows. The receipt records the frozen match, queue peaks, physical teardown,
 and controls that remove the repair carrier or alter the corrected state.
 
-Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
-witness qualifies a refusal and a successful request after confirmed relay
-gameplay. It checks the server result and reciprocal offerer roles and
-continues on relay while signaling waits. After release it blocks relay input
+Use `--online-promotion` to exercise server-issued relay-to-mesh promotion
+through the example's **Request mesh** control. The witness qualifies a refusal
+and a successful request after confirmed relay gameplay. It checks the server
+result and reciprocal offerer roles and continues on relay while signaling waits. After release it blocks relay input
 beyond each sender's recorded frontier. The original rollback match must
 confirm newer inputs received over direct and match their canonical state.
 Both rooms use a bounded 256-frame capture.

@@ -6,6 +6,8 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const DiagnosticTrace = preload("res://addons/fortress_rollback/core/diagnostic_trace.gd")
 const REPLAY_FILENAME: String = "fortress-online.frrp"
 const REPLAY_WARNING_FRAMES: int = 300
+const PROMOTION_REASON_LIMIT: int = 256
+const PROMOTION_ELLIPSIS: String = "..."
 const GDSCRIPT_RELAY: int = 3
 const COLORS: Array[Color] = [Color.CORAL, Color.CORNFLOWER_BLUE, Color.GOLD, Color.MEDIUM_SEA_GREEN]
 var controller: Lobby = Lobby.new()
@@ -29,7 +31,9 @@ var resume_match_button: Button
 var replay_button: Button
 var raise_delay_button: Button
 var apply_delay_button: Button
+var promote_button: Button
 var _replay_notice: String = ""
+var _promotion_notice: String = ""
 var _status: Label
 
 
@@ -86,6 +90,10 @@ func _ready() -> void:
 	raise_delay_button = _button(delay_row, "Raise input delay (=)", _raise_input_delay)
 	raise_delay_button.tooltip_text = "Apply your moves one frame later to reduce corrections. This cannot be undone during this match."
 	apply_delay_button = _button(delay_row, "Apply suggested delay (R)", _apply_suggested_delay)
+	promote_button = _button(delay_row, "Request mesh", _request_mesh_promotion)
+	promote_button.tooltip_text = "Ask the server to switch this GDScript relay match to WebRTC mesh."
+	if not controller.mesh_promotion_result.is_connected(_on_mesh_promotion_result):
+		controller.mesh_promotion_result.connect(_on_mesh_promotion_result)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(_status)
@@ -136,6 +144,74 @@ func _apply_suggested_delay() -> void:
 		else "Input delay unchanged: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	)
 	_update_status()
+
+
+func _request_mesh_promotion() -> void:
+	_release_gameplay_focus()
+	var code: int = controller.promote_to_mesh()
+	if code == OK:
+		_promotion_notice = "Mesh promotion requested. Waiting for the server decision."
+	elif code == ERR_BUSY:
+		_promotion_notice = "Mesh promotion is already pending."
+	else:
+		_promotion_notice = "Mesh promotion is unavailable for this room (code %d)." % code
+	_update_status()
+
+
+func _on_mesh_promotion_result(result: RefCounted) -> void:
+	var kind: String = str(result.get("result_type"))
+	var data: Variant = result.get("data")
+	if kind == "SessionPromoted":
+		_promotion_notice = "Mesh promotion accepted. WebRTC links replace relay as they connect."
+	elif kind == "OperationFailed":
+		var reason: String = ""
+		if data is Dictionary:
+			reason = _promotion_reason_text(data.get("reason", ""))
+		_promotion_notice = "Mesh promotion refused" + (": " + reason if not reason.is_empty() else "") + ". The match continues on relay."
+	else:
+		_promotion_notice = "Mesh promotion finished (%s)." % _promotion_reason_text(kind)
+
+
+static func _promotion_reason_text(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var text: String = value
+	var result: String = ""
+	var index: int = 0
+	while index < text.length():
+		var code: int = text.unicode_at(index)
+		var token: String = ("\\u%04x" % code) if _unsafe_display_code(code) else text[index]
+		if result.length() + token.length() > PROMOTION_REASON_LIMIT:
+			break
+		result += token
+		index += 1
+	if index < text.length():
+		if result.length() + PROMOTION_ELLIPSIS.length() > PROMOTION_REASON_LIMIT:
+			result = result.left(PROMOTION_REASON_LIMIT - PROMOTION_ELLIPSIS.length())
+		result += PROMOTION_ELLIPSIS
+	return result
+
+
+static func _unsafe_display_code(code: int) -> bool:
+	if code <= 0x1F or (code >= 0x7F and code <= 0x9F):
+		return true
+	if code in [0xAD, 0x061C, 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x180E, 0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB, 0x110BD, 0x110CD, 0xE0001]:
+		return true
+	if code >= 0x0600 and code <= 0x0605:
+		return true
+	if code >= 0x200B and code <= 0x200F:
+		return true
+	if code >= 0x2028 and code <= 0x202E:
+		return true
+	if code >= 0x2060 and code <= 0x206F:
+		return true
+	if code >= 0x13430 and code <= 0x1343F:
+		return true
+	if code >= 0x1BCA0 and code <= 0x1BCA3:
+		return true
+	if code >= 0x1D173 and code <= 0x1D17A:
+		return true
+	return code >= 0xE0020 and code <= 0xE007F
 
 
 func _release_gameplay_focus() -> void:
@@ -203,6 +279,7 @@ func _join() -> void:
 
 
 func _connect_room(code: String) -> void:
+	_promotion_notice = ""
 	var server: String = endpoint.text.strip_edges()
 	var now_us: int = Time.get_ticks_usec()
 	var players: int = int(room_size.value)
@@ -233,6 +310,7 @@ func _start_game() -> void:
 
 func _leave() -> void:
 	_replay_notice = ""
+	_promotion_notice = ""
 	controller.leave(Time.get_ticks_usec())
 	room_code.text = ""
 	_update_status()
@@ -245,6 +323,7 @@ func _update_status() -> void:
 	var target: int = controller.player_count if connected else int(room_size.value)
 	raise_delay_button.disabled = not _can_change_delay()
 	apply_delay_button.disabled = raise_delay_button.disabled or controller.game_match.suggested_delay < 0
+	promote_button.disabled = not controller.can_promote_to_mesh()
 	var game: Lobby.Match = controller.game_match
 	var can_finish_replay: bool = false
 	var can_resume: bool = controller.state == "playing" and game.can_resume_match()
@@ -270,6 +349,8 @@ func _update_status() -> void:
 	_status.text = "%s\n%s\nRoom: %s | players: %d / %d" % [controller.state.capitalize(), controller.message, controller.room_code(), players, target]
 	if not _replay_notice.is_empty():
 		_status.text += "\n" + _replay_notice
+	if not _promotion_notice.is_empty():
+		_status.text += "\n" + _promotion_notice
 	if game.local_slot >= 0:
 		var state: Lobby.Match.Types.Status = game.status()
 		_status.text += (
