@@ -1,0 +1,49 @@
+# Retrospective: 2027-01-01 wide-mesh long capture
+
+## Work Under Review
+
+- Scope: keep bounded wide-mesh browser observation past the dense 256-frame
+  window, retain long input history, and validate long-room acknowledgements
+  and status frames. Changes cover the development observer, the receipt
+  validator, a synthetic fixture, unit and reference regressions, docs and
+  knowledge.
+- Trigger: queue item 1 (browser online room reliability, #75/#38) reproduced a
+  deterministic local failure of `signalfish_webrtc_probe.py --online-wide-mesh`
+  on main `d6449e85`; the 8-seat room reached frame 380–410 while replacement
+  signaling retried and gameplay continued over relay.
+- Evidence base: pre-fix red browser receipts in
+  `/tmp/online-wide-mesh-lfBc` and `/tmp/online-wide-mesh-47Np`; post-fix green
+  receipts on both pins; focused Python and GDScript tests; `make gate`.
+
+## Findings
+
+| # | Finding | Type | Evidence |
+| --- | --- | --- | --- |
+| 1 | `online_bridge.gd` capped input history at 256 frames and canonical snapshots at frame 255; the validator rejected any confirmed frontier at or above the captured history, so a slow host whose replacement took ~20 s failed the wide-mesh acceptance check even though relay gameplay and replacement channels were correct. | test harness defect (fixed) | Red: `validate_wide_mesh` raised `wide mesh gameplay changed identity or lost a confirmed frontier` with `confirmed=372, inputs=256`; after raising history capture and sparse checkpoints both pins passed all three rooms. |
+| 2 | Raising only history exposed two more hardcoded 256 limits in `validate_held_input`: `ack` and per-peer status `received` frames were bounded to `255`, rejecting valid long-room input packets with `online example delayed packet differs from original submitted inputs`. | test harness defect (fixed) | Red on the intermediate run: packet `start=418 ack=420`; changing the bounds to the observed-frame cap passed the same receipt (`2386` comparisons in the 8-seat room). |
+| 3 | Keeping every snapshot beyond frame 255 would grow the JSON receipt without bound; sparse every-16-frame checkpoints retain post-recovery canonical evidence while keeping room observation bounded to 8,192 frames. | technique | `online_bridge.gd` `MAX_OBSERVED_FRAMES=8192`, `DENSE_SNAPSHOT_FRAMES=256`, `SPARSE_SNAPSHOT_INTERVAL=16`; 8-seat after sample had 266 snapshots (256 dense + 10 sparse) and 416 inputs. |
+| 4 | Constant drift between the GDScript observer and Python validator would recreate the same mismatch; a source-shape test pins all three constants. | rule | `test_bridge_wide_capture_constants_match_the_probe`; `wide_capture` unit case fails on old caps (`inputs.size()` 256, checkpoint 256 missing). |
+
+## Actions Taken
+
+| # | Action | Where it landed | Verified by |
+| --- | --- | --- | --- |
+| 1 | Retain wide-room input history to 8,192 frames and sparse checkpoints beyond frame 255; keep normal runs dense-only. | `scripts/reference/browser/online_bridge.gd` | `wide_capture` GDScript test; both-pin browser receipts. |
+| 2 | Extend receipt validation to long histories, acknowledgements, status frames and sparse snapshots; keep negative controls rejecting truncated frontiers and changed checkpoints. | `scripts/reference/online_example_probe.py`, `scripts/reference/test_online_example_probe.py` | `test_online_example_probe` focused 3 tests; both-pin `--online-wide-mesh`. |
+| 3 | Parameterize the wide-mesh fixture for long rooms and record the long-history regression. | `scripts/reference/wide_mesh_fixture.py` | Long fixture yields 1,036 comparisons and rejects truncated/changed controls. |
+| 4 | Document the long-room observation window and record the durable transport fact. | `docs/signalfish-fallback.md`, `../knowledge/transport-tooling.md` | `make lint-source`, `make lint-llm`, `make check-journeys`. |
+
+## Prune Ledger
+
+- Retired: the assumption that the wide-mesh room always restores before frame 256.
+- Fixed at source: observer caps, sparse checkpoints and validator bounds share one
+  8,192-frame observation horizon; constants are pinned to the Python mirror.
+- Verify on touch: `tests/unit/test_online_callbacks.gd::wide_capture`,
+  `scripts/reference/test_online_example_probe.py` long-room test, both-pin
+  `signalfish_webrtc_probe.py --online-wide-mesh`.
+
+## Outcome
+
+- State: findings-acted
+- Follow-ups: #75/#38 keep the remaining live mixed-path cases; #9/#44 keep the
+  wider release gates.

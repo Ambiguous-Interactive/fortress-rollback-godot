@@ -333,6 +333,11 @@ releasing held signaling. An earlier attempt can expire while the witness
 still holds replacement signals, so the shorter 30 s wait expired on the 4.3
 Chromium role room in Nightly 51499928931 while fallback still listed slot 6.
 Four-seat rooms retain the 30 s post-release wait.
+A slow replacement can keep the room on relay past 256 frames. The observer
+keeps original input history through 8,192 frames, every canonical boundary
+through frame 255 and a checkpoint every 16 frames after that. The validator
+checks those long-room checkpoints and input bytes instead of failing at the
+dense window.
 
 The playable Chromium mesh also drops one direction at the receive callback
 while the original channel stays open. A private relay carrier supplies the

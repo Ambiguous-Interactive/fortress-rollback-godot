@@ -31,6 +31,11 @@ MESH_SUSPENSION_ROLES = ('suspended', 'suspended-silent')
 WIDE_MIXED_SUSPENSION_CASES = ((4, 'healthy'), *((4, role) for role in MESH_SUSPENSION_ROLES))
 WIDE_MIXED_CASES = (*((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES), *WIDE_MIXED_SUSPENSION_CASES[1:])
 WIDE_MESH_QUEUE_FIELDS = ('relay_received', 'relay_pending', 'direct_pending', 'coordinator_pending')
+# Mirrors online_bridge.gd: wide rooms can keep playing on relay while
+# replacement signaling retries beyond the dense 256-frame snapshot window.
+MAX_OBSERVED_FRAMES = 8192
+DENSE_SNAPSHOT_FRAMES = 256
+SPARSE_SNAPSHOT_INTERVAL = 16
 WIDE_MESH_TEARDOWN_FIELDS = ('channels', 'channels_closed', 'connections', 'connections_closed', 'ice_closed', 'websockets', 'websockets_closed')
 
 
@@ -332,15 +337,16 @@ def validate_held_input(payload, before, peer, minimum_inputs=100, players=2):
         raise ValueError('online example delayed original input header invalid')
     start, ack, count = struct.unpack('<iiH', raw[44:54])
     histories = before.get('inputs')
-    if (not isinstance(histories, list) or not minimum_inputs <= len(histories) <= 256
+    if (not isinstance(histories, list) or not minimum_inputs <= len(histories) <= MAX_OBSERVED_FRAMES
             or any(type(value) is not int or not 0 <= value <= 15 for value in histories)
-            or not 0 <= start < len(histories) or not 1 <= count <= len(histories) - start or not -1 <= ack <= 255
+            or not 0 <= start < len(histories) or not 1 <= count <= len(histories) - start
+            or not -1 <= ack < MAX_OBSERVED_FRAMES
             or len(raw) != inputs_start + count or int.from_bytes(raw[status_end:inputs_start], 'little') != count
             or raw[inputs_start:] != bytes(histories[start:start + count])):
         raise ValueError('online example delayed packet differs from original submitted inputs')
     for offset in range(57, status_end, 7):
         status, received, flags = struct.unpack('<BiH', raw[offset:offset + 7])
-        if status != 0 or not -1 <= received <= 255 or flags != 0:
+        if status != 0 or not -1 <= received < MAX_OBSERVED_FRAMES or flags != 0:
             raise ValueError('online example delayed input status invalid')
     return start, count
 

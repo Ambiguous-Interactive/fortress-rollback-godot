@@ -65,10 +65,16 @@ class JoiningMesh:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture", "join_deadline", "fresh_room_capture"])
+	return PackedStringArray(
+		["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture", "wide_capture", "join_deadline", "fresh_room_capture"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "wide_capture":
+		_wide_capture(context)
+		context.finish()
+		return
 	if name == "fresh_room_capture":
 		_fresh_room_capture(context)
 		context.finish()
@@ -224,6 +230,42 @@ func _terminal_input_capture(context: RefCounted) -> void:
 	lobby.game_match.detach()
 	bridge._capture_inputs(lobby)
 	context.equal(bridge.inputs, [1, 2], "shutdown before next render retains the final actual input")
+	bridge.free()
+
+
+# Value: protects=slow wide-mesh rooms beyond 256 frames;
+# fails_when=observer truncates inputs or drops sparse checkpoints after the dense window;
+# seam=actual observer capture
+func _wide_capture(context: RefCounted) -> void:
+	var config: Bridge.Session.Config = Bridge.Session.Config.new()
+	config.sync_test = false
+	config.check_distance = 0
+	config.max_snapshot_bytes = Bridge.Simulation.SNAPSHOT_BYTES
+	config.storage_budget_bytes = config.required_storage_bytes()
+	var core: Bridge.Session = Bridge.Session.new()
+	context.equal(core.configure(config), Bridge.Session.Code.OK, "wide source session configures")
+	var bridge: Bridge = Bridge.new()
+	bridge.observed = Bridge.ObservedGame.new()
+	bridge.observed.wide_mesh = true
+	var lobby: Bridge.ObservedLobby = Bridge.ObservedLobby.new()
+	lobby.observe_wide_mesh = true
+	lobby.game_match.peer._core = core
+	lobby.game_match.local_slot = 0
+	lobby.game_match.has_started = true
+	var driver: Bridge.Driver = Bridge.Driver.new(core, bridge.observed)
+	for frame: int in 258:
+		var samples: Array[Bridge.Driver.LocalInput] = [
+			Bridge.Driver.LocalInput.new(0, frame, PackedByteArray([frame % 16])),
+			Bridge.Driver.LocalInput.new(1, frame, PackedByteArray([4])),
+		]
+		context.equal(driver.step(frame, samples).code, Bridge.Session.Code.OK, "wide source submits actual input")
+		bridge._capture_inputs(lobby)
+	context.equal(bridge.inputs.size(), 258, "wide capture keeps input history beyond the dense 256-frame window")
+	context.equal(bridge.observed.saves.has(255), true, "dense canonical boundary is retained")
+	context.equal(bridge.observed.saves.has(256), true, "sparse canonical checkpoint is retained after the dense window")
+	context.equal(bridge.observed.saves.has(257), false, "non-checkpoint frame beyond the dense window is omitted")
+	context.equal(Bridge.confirmed_snapshots(core, bridge.observed.saves).has("256"), true, "long canonical checkpoint is published")
+	lobby.game_match.detach()
 	bridge.free()
 
 

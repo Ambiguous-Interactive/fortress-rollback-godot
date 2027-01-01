@@ -16,6 +16,12 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const ReplayPlayer = preload("res://addons/fortress_rollback/core/replay_player.gd")
 # A 16 KiB replay becomes 32 KiB of hex; reserve bounded JSON field overhead.
 const MAX_COMMAND_CHARS: int = 2 * 16384 + 1024
+# Wide rooms keep playing over relay while replacement signaling retries. Keep
+# every canonical boundary through the dense window and sparse checkpoints after
+# it so a slow replacement still has bounded post-recovery evidence.
+const MAX_OBSERVED_FRAMES: int = 8192
+const DENSE_SNAPSHOT_FRAMES: int = 256
+const SPARSE_SNAPSHOT_INTERVAL: int = 16
 
 
 ## Bounded summary of the host's service cadence and of its confirmation waits.
@@ -479,6 +485,7 @@ class ObservedGame:
 	var predicted_boundary: String = ""
 	var lifetime: int = 0
 	var predicted_inputs: Dictionary = { }
+	var wide_mesh: bool = false
 
 
 	func simulate_frame(input_frame: int, frame_inputs: Types.FrameInputs) -> bool:
@@ -497,7 +504,10 @@ class ObservedGame:
 
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
-		if result.ok and saved_frame < 256:
+		var kept: bool = (
+			saved_frame >= 0 and saved_frame < MAX_OBSERVED_FRAMES and (saved_frame < DENSE_SNAPSHOT_FRAMES or (wide_mesh and saved_frame % SPARSE_SNAPSHOT_INTERVAL == 0))
+		)
+		if result.ok and kept:
 			var bytes: String = canonical_bytes().hex_encode()
 			saves[saved_frame] = bytes
 			if restores == 0 and predicted_frame >= 2 and saved_frame == predicted_frame + 1 and predicted_boundary.is_empty():
@@ -565,6 +575,7 @@ func _process(_delta: float) -> void:
 		observed = ObservedGame.new(lobby.player_count)
 		game_lifetime += 1
 		observed.lifetime = game_lifetime
+		observed.wide_mesh = lobby.observe_wide_mesh
 		observed.is_corrupt = JavaScriptBridge.eval("window.fortressOnlineCorrupt || false")
 		observed.report_mesh_load = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordLoad)"))
 		lobby.game_match.game = observed
@@ -689,7 +700,8 @@ func _capture_inputs(lobby: ObservedLobby) -> void:
 	if observed == null or core == null or slot < 0:
 		return
 	var receipt: int = core.received_frames()[slot]
-	while inputs.size() <= mini(receipt, 255):
+	var limit: int = MAX_OBSERVED_FRAMES - 1 if lobby.observe_wide_mesh else DENSE_SNAPSHOT_FRAMES - 1
+	while inputs.size() <= mini(receipt, limit):
 		var actual: Queue.Result = core._queues[slot].retained_confirmed_input(inputs.size())
 		if actual.code != Queue.Code.OK:
 			break
@@ -706,7 +718,7 @@ static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
 		ceiling = mini(ceiling, status.pending_rollback_frame)
 	# Callback bytes outlive the nine-slot game ring; receipt alone never proves repair.
 	for frame: int in saves:
-		if frame >= 0 and frame < 256 and frame <= ceiling:
+		if frame >= 0 and frame < MAX_OBSERVED_FRAMES and frame <= ceiling:
 			result[str(frame)] = saves[frame]
 	return result
 

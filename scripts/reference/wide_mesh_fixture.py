@@ -8,7 +8,8 @@ route observation directly, which is what the route acceptance rules are about.
 import hashlib
 import struct
 
-from online_example_probe import MIXED_BROWSER_INPUT_BOUNDARY, expected_states
+from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, MIXED_BROWSER_INPUT_BOUNDARY,
+                                  SPARSE_SNAPSHOT_INTERVAL, expected_states)
 from wire import INPUT_HEADER
 
 COUNT = 4
@@ -27,16 +28,16 @@ def _history(slot, frames):
     return [(frame * 17 + slot * 31 + 1) & 15 for frame in range(frames)]
 
 
-def _held_input(slot, history, start, count, players=COUNT):
+def _held_input(slot, history, start, count, players=COUNT, *, ack=-1, received=250):
     """One direct input packet in the shipped v3 layout `validate_held_input` reads."""
     raw = bytearray(INPUT_HEADER)
     raw += bytes.fromhex('a1' * 16)
     raw += hashlib.sha256(uuid(slot).encode('ascii')).digest()[:8]
     raw += (1).to_bytes(8, 'little')
     raw += bytes(4)  # length, filled after the payload is complete
-    raw += struct.pack('<iiH', start, -1, count) + bytes([1, slot, players])
+    raw += struct.pack('<iiH', start, ack, count) + bytes([1, slot, players])
     for _ in range(players):
-        raw += struct.pack('<BiH', 0, 250, 0)
+        raw += struct.pack('<BiH', 0, received, 0)
     raw += struct.pack('<I', count) + bytes(history[start:start + count])
     raw[40:44] = struct.pack('<I', len(raw) - 44)
     return raw.hex()
@@ -44,6 +45,11 @@ def _held_input(slot, history, start, count, players=COUNT):
 
 def _sampled(states, confirmed):
     """Canonical rows the validator may compare: every boundary row plus later samples."""
+    if confirmed > DENSE_SNAPSHOT_FRAMES:
+        rows = {str(frame): states[frame] for frame in range(DENSE_SNAPSHOT_FRAMES)}
+        rows.update({str(frame): states[frame]
+                     for frame in range(DENSE_SNAPSHOT_FRAMES, confirmed, SPARSE_SNAPSHOT_INTERVAL)})
+        return rows
     rows = {str(frame): states[frame] for frame in range(MIXED_BROWSER_INPUT_BOUNDARY + 1)}
     rows.update({str(frame): states[frame] for frame in range(MIXED_BROWSER_INPUT_BOUNDARY + 1, confirmed, 4)})
     return rows
@@ -66,11 +72,12 @@ def _activation(local_slot, remote_slot, order, trigger):
     }
 
 
-def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_peers_seen=(), activations=()):
+def _stage(slot, *, confirmed, sampled, direct, channels, history_frames=AFTER_CONFIRMED + 2,
+           relay_peers=(), relay_peers_seen=(), activations=()):
     return {
         'slot': slot,
         'uuid': uuid(slot),
-        'inputs': _history(slot, AFTER_CONFIRMED + 2),
+        'inputs': _history(slot, history_frames),
         'session_id': 'a1' * 16,
         'room': 'room',
         'room_id': 'room-id',
@@ -97,7 +104,7 @@ def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_
     }
 
 
-def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
+def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', after_confirmed=AFTER_CONFIRMED):
     """A passing healthy room, optionally recording a warmup relay transition.
 
     `warmup_relay` is `(watcher_slot, remote_slot)`: that page saw the remote
@@ -109,14 +116,23 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
     """
     if warmup_trigger not in ('receive_silence', 'plan_revision'):
         raise ValueError('a warmup relay trigger is receive_silence or plan_revision')
-    histories = [_history(slot, AFTER_CONFIRMED + 2) for slot in range(COUNT)]
-    states = expected_states(histories, AFTER_CONFIRMED)
+    if not BEFORE_CONFIRMED <= after_confirmed < MAX_OBSERVED_FRAMES:
+        raise ValueError('a wide-mesh fixture confirmation must fit the observed frame window')
+    history_frames = max(AFTER_CONFIRMED + 2, after_confirmed + 2)
+    histories = [_history(slot, history_frames) for slot in range(COUNT)]
+    states = expected_states(histories, after_confirmed)
     watcher, remote = warmup_relay if warmup_relay is not None else (None, None)
     if watcher is not None:
         if not 0 <= watcher < COUNT or not 0 <= remote < COUNT or watcher == remote:
             raise ValueError('a warmup relay transition names two distinct seats')
     before_direct = {str(peer): _held_input(peer, histories[peer], 0, 12) for peer in range(COUNT)}
-    after_direct = {str(peer): _held_input(peer, histories[peer], AFTER_CONFIRMED - 12, 12) for peer in range(COUNT)}
+    long = after_confirmed > DENSE_SNAPSHOT_FRAMES
+    ack = after_confirmed - 1 if long else -1
+    received = after_confirmed - 2 if long else 250
+    after_direct = {
+        str(peer): _held_input(peer, histories[peer], after_confirmed - 12, 12, ack=ack, received=received)
+        for peer in range(COUNT)
+    }
     # One physical channel per peer, stable across every stage of the room.
     channels = {str(peer): peer + 1 for peer in range(COUNT)}
 
@@ -128,12 +144,12 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
 
     before = [
         _stage(slot, confirmed=BEFORE_CONFIRMED, sampled={}, direct=before_direct, channels=channels,
-               relay_peers_seen=seen_for(slot), activations=activations_for(slot))
+               history_frames=history_frames, relay_peers_seen=seen_for(slot), activations=activations_for(slot))
         for slot in range(COUNT)
     ]
     after = [
-        _stage(slot, confirmed=AFTER_CONFIRMED, sampled=_sampled(states, AFTER_CONFIRMED),
-               direct=after_direct, channels=channels, relay_peers_seen=seen_for(slot))
+        _stage(slot, confirmed=after_confirmed, sampled=_sampled(states, after_confirmed),
+               direct=after_direct, channels=channels, history_frames=history_frames, relay_peers_seen=seen_for(slot))
         for slot in range(COUNT)
     ]
     return {

@@ -13,7 +13,8 @@ import unittest
 
 from browser import webrtc_runner
 from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip, _validate_wait
-from online_example_probe import (StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
+from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, SPARSE_SNAPSHOT_INTERVAL,
+                                  StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
                                   validate_online_mesh, validate_wide_mesh, validate_wide_mesh_reuse, wide_mesh_route_checks)
@@ -1001,6 +1002,33 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
                     ValueError, r'before slot 0: relay_peers_seen=\[3\] expected=\[\]'):
                 validate_wide_mesh(warmup, 4, role='healthy')
         self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 172)
+
+    # Value: protects=slow wide-room replacement evidence beyond 256 frames;
+    # fails_when=long history or sparse checkpoints are rejected or accepted unchecked;
+    # seam=shipped receipt verifier
+    def test_a_long_wide_room_keeps_bounded_history_and_sparse_checkpoints(self):
+        long = receipt(after_confirmed=300)
+        self.assertEqual(len(long['after'][0]['inputs']), 302)
+        self.assertEqual(sorted(map(int, long['after'][0]['snapshots'])),
+                         [*range(DENSE_SNAPSHOT_FRAMES), DENSE_SNAPSHOT_FRAMES,
+                          DENSE_SNAPSHOT_FRAMES + SPARSE_SNAPSHOT_INTERVAL, DENSE_SNAPSHOT_FRAMES + 2 * SPARSE_SNAPSHOT_INTERVAL])
+        self.assertEqual(validate_wide_mesh(long, 4, role='healthy'), 1036)
+        truncated = copy.deepcopy(long)
+        for peer in truncated['after']:
+            peer['inputs'] = peer['inputs'][:256]
+        with self.assertRaisesRegex(ValueError, 'lost a confirmed frontier'):
+            validate_wide_mesh(truncated, 4, role='healthy')
+        changed = copy.deepcopy(long)
+        changed['after'][0]['snapshots']['272'] = '00'
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(changed, 4, role='healthy')
+
+    def test_bridge_wide_capture_constants_match_the_probe(self):
+        source = (ROOT / 'scripts/reference/browser/online_bridge.gd').read_text(encoding='utf-8')
+        for name, value in (('MAX_OBSERVED_FRAMES', MAX_OBSERVED_FRAMES),
+                            ('DENSE_SNAPSHOT_FRAMES', DENSE_SNAPSHOT_FRAMES),
+                            ('SPARSE_SNAPSHOT_INTERVAL', SPARSE_SNAPSHOT_INTERVAL)):
+            self.assertIn(f'const {name}: int = {value}', source)
 
     # Value: protects=the second-room baseline; fails_when=a reused page inherits the previous room's relay capture; seam=shipped receipt verifier
     def test_a_reused_page_must_start_the_next_room_with_an_empty_capture(self):
