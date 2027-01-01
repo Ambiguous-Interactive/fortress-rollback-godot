@@ -13,8 +13,9 @@ import unittest
 
 from browser import webrtc_runner
 from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip, _validate_wait
-from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, SPARSE_SNAPSHOT_INTERVAL,
-                                  StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
+from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, MIXED_BROWSER_INPUT_BOUNDARY,
+                                  SPARSE_SNAPSHOT_INTERVAL, StepTimings, browser_step_durations, expected_states,
+                                  run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
                                   validate_held_input, validate_online_mesh, validate_wide_mesh, validate_wide_mesh_reuse, wide_mesh_route_checks)
@@ -1046,6 +1047,10 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         boundary = receipt(after_confirmed=MAX_OBSERVED_FRAMES - 1)
         self.assertEqual(len(boundary['after'][0]['inputs']), MAX_OBSERVED_FRAMES)
         self.assertEqual(validate_wide_mesh(boundary, 4, role='healthy'), 3008)
+        minimum = receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY + 1)
+        self.assertEqual(validate_wide_mesh(minimum, 4, role='healthy'), 164)
+        with self.assertRaisesRegex(ValueError, 'must exceed its input boundary'):
+            receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY)
         with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
             validate_held_input(long['after'][0]['direct']['0'], long['after'][0], long['after'][0], minimum_inputs=24, players=4)
         self.assertEqual(

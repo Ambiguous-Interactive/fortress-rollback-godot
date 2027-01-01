@@ -118,8 +118,8 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', after_confir
     """
     if warmup_trigger not in ('receive_silence', 'plan_revision'):
         raise ValueError('a warmup relay trigger is receive_silence or plan_revision')
-    if not BEFORE_CONFIRMED <= after_confirmed < MAX_OBSERVED_FRAMES:
-        raise ValueError('a wide-mesh fixture confirmation must fit the observed frame window')
+    if not MIXED_BROWSER_INPUT_BOUNDARY < after_confirmed < MAX_OBSERVED_FRAMES:
+        raise ValueError('a wide-mesh fixture confirmation must exceed its input boundary and fit the observed frame window')
     history_frames = min(MAX_OBSERVED_FRAMES, max(AFTER_CONFIRMED + 2, after_confirmed + 2))
     histories = [_history(slot, history_frames) for slot in range(COUNT)]
     states = expected_states(histories, after_confirmed)
