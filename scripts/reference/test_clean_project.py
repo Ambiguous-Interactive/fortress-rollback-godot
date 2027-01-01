@@ -71,7 +71,13 @@ class CleanProjectTests(unittest.TestCase):
         self.assertIn('run/main_scene="res://examples/online/online.tscn"', text)
         self.assertTrue((project / "export_presets.cfg").is_file())
         rejected = self.root / "bad-game"
-        for scene in ("res://examples/missing/missing.tscn", "res://../../outside.tscn", "res://examples/offline/../online/online.tscn", ""):
+        for scene in (
+            "res://examples/missing/missing.tscn",
+            "res://../../outside.tscn",
+            "res://examples/offline/../online/online.tscn",
+            "res://examples/online/lobby.gd",
+            "",
+        ):
             with self.subTest(scene=scene), self.assertRaisesRegex(ValueError, "main scene must be a staged example scene"):
                 clean_project.stage_project(rejected, main_scene=scene)
             self.assertFalse(rejected.exists())
