@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -73,8 +74,13 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def test_smoke_covers_every_staged_example(self) -> None:
+        scenes = re.search(r"const SCENES: Array\[String\] = \[(.*?)\n\]", onboarding_smoke.SMOKE_SCRIPT, re.DOTALL)
+        self.assertIsNotNone(scenes)
         for name in clean_project.EXAMPLES:
-            self.assertIn(f"res://examples/{name}/", onboarding_smoke.SMOKE_SCRIPT)
+            scene = next((ROOT / "examples" / name).glob("*.tscn"))
+            path = f"res://{scene.relative_to(ROOT).as_posix()}"
+            self.assertIn(f'"{path}"', scenes.group(1))
+            self.assertGreaterEqual(onboarding_smoke.SMOKE_SCRIPT.count(f'if path == "{path}":'), 2)
 
     def test_clean_project_passes_and_records_two_commands(self) -> None:
         receipt = self.root / "receipts" / "onboarding.json"

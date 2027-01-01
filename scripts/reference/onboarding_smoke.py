@@ -155,7 +155,7 @@ func _advanced(path: String, node: Node) -> bool:
 
 
 def stage_project(root: Path, project: Path, archive: Path | None = None) -> dict[str, int | str]:
-    """Write runtime addon files, the three local examples, a minimal project and the smoke script."""
+    """Write runtime addon files, the local examples, a minimal project and the smoke script."""
     staged = stage_clean_project(project, source=root, archive=archive)
     (project / "onboarding_smoke.gd").write_text(SMOKE_SCRIPT, encoding="utf-8")
     staged["files"] += 1
