@@ -42,8 +42,8 @@ redistributed in this archive. The [supported features](supported.md) page
 states what the shipped addon supports and what it deliberately does not.
 
 To create a clean project with the archived addon and the offline, integration,
-peer and spectator examples, run this from the same checkout that built the
-archive:
+peer, spectator and online examples, run this from the same checkout that built
+the archive:
 
 ```sh
 python3 scripts/reference/clean_project.py --project /path/to/new-project \
@@ -52,8 +52,9 @@ python3 scripts/reference/clean_project.py --project /path/to/new-project \
 
 The command refuses a nonempty destination and checks that the archive matches
 the checkout runtime files before writing. It writes only runtime addon files,
-the four local examples (offline, integration, peer and spectator) and a
-minimal project.
+the five examples (offline, integration, peer, spectator and online) and a
+minimal project. The online scene opens with SignalFish installation guidance;
+its replay and diagnostic viewers need no server or SDK.
 
 ## Verify a candidate locally
 
@@ -93,8 +94,9 @@ make onboarding-smoke GODOT=/path/to/godot \
   ARCHIVE=.cache/reference/packages/fortress-addon-candidate.tar
 ```
 
-It runs the offline sync-test, effects integration example and two-peer match
-in the clean project and reports `archive_sha256` in the receipt.
+It runs every playable example, the online missing-SDK screen, the offline
+replay and diagnostic viewers, and the integration loop in the clean project
+and reports `archive_sha256` in the receipt.
 
 CI runs packaging controls and the clean audit with the pinned minimum and
 current engines. The audit does not verify native platform exports, browser

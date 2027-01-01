@@ -9,7 +9,9 @@ assigns numbers, so the room creator is not necessarily player one.
 ![The exported scene after actual online movement](online-example.png)
 
 The SignalFish SDK is optional. Without it the scene opens and explains how to
-install it. Select **GDScript / WebRTC** and choose 2–8 players. Everyone uses
+install it. The [clean-project helper](package.md#install-in-a-game) stages this
+scene and its replay and diagnostic viewers with the other examples; browser
+play still follows the SDK and Web export setup below. Select **GDScript / WebRTC** and choose 2–8 players. Everyone uses
 the same mode and room size. With a mesh plan, synchronization starts when
 all direct links connect or after three seconds with a valid mesh still
 waiting for links. The same rollback session can use binary relay while
