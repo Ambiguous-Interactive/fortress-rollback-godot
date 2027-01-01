@@ -77,15 +77,21 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def test_smoke_covers_every_staged_example(self) -> None:
-        scenes = re.search(r"const SCENES: Array\[String\] = \[(.*?)\n\]", onboarding_smoke.SMOKE_SCRIPT, re.DOTALL)
+        script = onboarding_smoke.SMOKE_SCRIPT
+        scenes = re.search(r"const SCENES: Array\[String\] = \[(.*?)\n\]", script, re.DOTALL)
         self.assertIsNotNone(scenes)
+        started = script.index("func _started(")
+        advanced = script.index("func _advanced(")
+        started_body = script[started:advanced]
+        advanced_body = script[advanced:]
         for name in clean_project.EXAMPLES:
             staged = sorted((ROOT / "examples" / name).rglob("*.tscn"))
             self.assertTrue(staged, name)
             for scene in staged:
                 path = f"res://{scene.relative_to(ROOT).as_posix()}"
                 self.assertIn(f'"{path}"', scenes.group(1))
-                self.assertGreaterEqual(onboarding_smoke.SMOKE_SCRIPT.count(f'if path == "{path}":'), 2)
+                self.assertIn(f'if path == "{path}":', started_body)
+                self.assertIn(f'if path == "{path}":', advanced_body)
 
     def test_clean_project_passes_and_records_two_commands(self) -> None:
         receipt = self.root / "receipts" / "onboarding.json"

@@ -46,6 +46,10 @@
   asserting the rendered status label. The guard now uses `rglob`, and the three
   scene checks require both the model state/message and the visible `_status`
   label to contain the expected guidance.
+- PR review asked the coverage guard to prove branch placement instead of
+  counting path occurrences. The test now extracts `_started` and `_advanced`
+  separately and requires each scene path in both bodies; removing one advanced
+  branch fails the guard.
 - Clean-project browser play still requires the separate SignalFish SDK, Web
   export preset and server setup in `docs/online-example.md`; this session adds
   the setup scene and offline viewers only, not browser qualification.
