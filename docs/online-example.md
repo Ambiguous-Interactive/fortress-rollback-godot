@@ -138,6 +138,18 @@ licenses, a minimal project, and a Web export preset. It does not copy this chec
 60 physics ticks per second, the Compatibility renderer and a Web export without threads.
 No plugin or autoload needs activation.
 
+To include all five examples and the same Web export preset, stage the
+[clean-project starter](package.md#install-in-a-game), then install the pinned
+SDK into that existing project before exporting it:
+
+```sh
+python3 scripts/reference/clean_project.py --project "$EXAMPLE_DIR"
+python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" --fetch-sdk
+"$GODOT" --headless --path "$EXAMPLE_DIR" --editor --quit
+mkdir -p "$TOOLS_DIR/web"
+"$GODOT" --headless --path "$EXAMPLE_DIR" --export-release Web "$TOOLS_DIR/web/index.html"
+```
+
 Before installing the SDK, press **Create room**. The scene must explain that SignalFish
 is missing and name this guide. The [offline scene](offline-example.md) still runs:
 

@@ -32,11 +32,11 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 ## Onboarding baseline
 
 The documented clean-project flow copies only runtime addon files plus the
-offline, integration, peer, spectator and online examples, imports them
-headlessly, and runs every playable example scene, the online missing-SDK
-screen, the offline replay and diagnostic viewers, and the integration loop.
-It needs no Rust toolchain, tests, scripts, or native extension. Run it on
-either pinned engine:
+offline, integration, peer, spectator and online examples, a Web export preset
+and a minimal project. It imports them headlessly, and runs every playable example
+scene, the online missing-SDK screen, the offline replay and diagnostic viewers,
+and the integration loop. It needs no Rust toolchain, tests, scripts, or native
+extension. Run it on either pinned engine:
 
 ```sh
 make onboarding-smoke GODOT=/path/to/godot
@@ -56,7 +56,7 @@ built addon archive instead of the source snapshot; the receipt records its
 SHA-256 and refuses an archive that differs from the checkout runtime files.
 
 The archive-backed smoke also passed on both pinned engines on 2027-01-01 with
-`files: 156` (`runtime_files: 107`, `example_files: 47`) and archive SHA-256
+`files: 157` (`runtime_files: 107`, `example_files: 47`) and archive SHA-256
 `610ba3b53eaf25b9980f397a74206fd0619d3382412fa17e618915de8295a75f`.
 
 Browser online setup uses `online_install.py --project <dir> --fetch-sdk` to
@@ -67,8 +67,8 @@ them.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 156 | 5063 ms |
-| Godot 4.7.2 | 2 | 107 | 156 | 3575 ms |
+| Godot 4.3 | 2 | 107 | 157 | 5104 ms |
+| Godot 4.7.2 | 2 | 107 | 157 | 3740 ms |
 
 The durations above were measured on 2027-01-01 in the devcontainer; they are
 host-specific observations, not a CI threshold.

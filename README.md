@@ -67,9 +67,9 @@ integration, peer, spectator and online examples, then open it in Godot:
 python3 scripts/reference/clean_project.py --project /path/to/new-project
 ```
 
-The project opens on the offline sync-test. The online scene explains how to
-install SignalFish, and its replay and diagnostic viewers work without a server
-or SDK. Pass `--addon-archive` to stage a built
+The project opens on the offline sync-test. It includes a production Web export
+preset for the online scene, which explains how to install SignalFish; its replay
+and diagnostic viewers work without a server or SDK. Pass `--addon-archive` to stage a built
 [addon candidate](./docs/package.md) from the same checkout instead.
 
 Try the [delayed spectator example](./docs/spectators.md) to watch a corrected host

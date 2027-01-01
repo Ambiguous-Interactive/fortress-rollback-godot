@@ -44,6 +44,9 @@ if "--editor" in args:
     if not (project / "examples/online/online.tscn").is_file():
         print("ERROR: online example missing from clean project")
         sys.exit(4)
+    if not (project / "export_presets.cfg").is_file():
+        print("ERROR: Web export preset missing from clean project")
+        sys.exit(4)
     if (project / "tests").exists() or (project / "scripts").exists():
         print("ERROR: development files leaked into clean project")
         sys.exit(5)
@@ -132,7 +135,7 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         build_archive(ROOT, archive)
         report = onboarding_smoke.run(ROOT, fake_engine(self.root), archive=archive)
         self.assertTrue(report["passed"])
-        self.assertEqual(report["files"], 156)
+        self.assertEqual(report["files"], 157)
         self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def test_archive_receipt_digest_comes_from_staged_bytes_not_later_replacement(self) -> None:

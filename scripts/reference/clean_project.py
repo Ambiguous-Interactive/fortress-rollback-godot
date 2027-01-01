@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a clean project with the runtime addon and the local examples."""
+"""Create a clean project with the runtime addon, local examples and Web export preset."""
 
 from __future__ import annotations
 
@@ -41,6 +41,17 @@ common/physics_interpolation=false
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+"""
+WEB_EXPORT_PRESET = """[preset.0]
+name="Web"
+platform="Web"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter=""
+[preset.0.options]
+variant/extensions_support=false
+variant/thread_support=false
 """
 
 
@@ -144,7 +155,7 @@ def _example_files(example: Path) -> dict[str, bytes]:
 
 
 def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = None) -> dict[str, int | str]:
-    """Write only runtime addon bytes, the local examples and a minimal project."""
+    """Write only runtime addon bytes, the local examples and a minimal Web-exportable project."""
     source = Path(source).resolve()
     destination = _check_destination(project)
     runtime = snapshot(source)
@@ -170,6 +181,7 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
         (staging / "project.godot").write_text(PROJECT, encoding="utf-8")
+        (staging / "export_presets.cfg").write_text(WEB_EXPORT_PRESET, encoding="utf-8")
         if destination.exists():
             destination.rmdir()
         staging.rename(destination)
@@ -179,7 +191,7 @@ def stage_project(project: Path, *, source: Path = ROOT, archive: Path | None = 
     report: dict[str, int | str] = {
         "runtime_files": len(runtime),
         "example_files": example_files,
-        "files": len(runtime) + example_files + 1,
+        "files": len(runtime) + example_files + 2,
     }
     if archive_sha256 is not None:
         report["archive_sha256"] = archive_sha256

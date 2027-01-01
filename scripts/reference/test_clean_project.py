@@ -41,7 +41,7 @@ class CleanProjectTests(unittest.TestCase):
         project = self.root / "game"
         runtime = snapshot(ROOT)
         report = clean_project.stage_project(project)
-        expected = set(runtime) | example_inventory() | {"project.godot"}
+        expected = set(runtime) | example_inventory() | {"project.godot", "export_presets.cfg"}
         actual = {path.relative_to(project).as_posix() for path in project.rglob("*") if path.is_file()}
         self.assertEqual(actual, expected)
         self.assertIn("examples/spectator/spectator.tscn", actual)
@@ -55,6 +55,12 @@ class CleanProjectTests(unittest.TestCase):
         text = (project / "project.godot").read_text(encoding="utf-8")
         self.assertIn('run/main_scene="res://examples/offline/offline.tscn"', text)
         self.assertIn("physics_ticks_per_second=60", text)
+        preset = (project / "export_presets.cfg").read_text(encoding="utf-8")
+        self.assertEqual(preset, clean_project.WEB_EXPORT_PRESET)
+        self.assertIn('name="Web"', preset)
+        self.assertIn('platform="Web"', preset)
+        self.assertIn("variant/extensions_support=false", preset)
+        self.assertIn("variant/thread_support=false", preset)
         for directory in ("tests", "scripts", "addons/fortress_native", ".cache"):
             self.assertFalse((project / directory).exists())
 

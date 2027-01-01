@@ -15,6 +15,7 @@ import unicodedata
 import zlib
 from pathlib import Path
 import fetch
+from clean_project import WEB_EXPORT_PRESET as PRESET
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / 'experiments/gdextension'
@@ -50,17 +51,6 @@ window/size/viewport_height=640
 common/physics_ticks_per_second=60
 [rendering]
 renderer/rendering_method="gl_compatibility"
-'''
-PRESET = '''[preset.0]
-name="Web"
-platform="Web"
-runnable=true
-export_filter="all_resources"
-include_filter=""
-exclude_filter=""
-[preset.0.options]
-variant/extensions_support=false
-variant/thread_support=false
 '''
 
 
