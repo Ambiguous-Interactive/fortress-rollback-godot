@@ -40,6 +40,18 @@
 - Verify on touch: `test_clean_project test_onboarding_smoke`; both-pin
   `make onboarding-smoke GODOT=<editor> ARCHIVE=<tar>`.
 
+## Review and Limits
+
+- Fresh-context adversarial review found that the first coverage guard only
+  matched the example path as a substring, so deleting a scene from `SCENES`
+  could still pass, and that two docs still said three examples. Commit
+  `61208e7b` checks the `SCENES` block and both `_started`/`_advanced` branches
+  for every staged example and fixes the wording. The real-engine smoke stays
+  in the qualification matrix; the unit suite keeps its optional real-engine
+  test skipped without `--godot`.
+- The local example set is offline, integration, peer and spectator. Online and
+  native examples still need their separate SDK, archive and export setup.
+
 ## Outcome
 
 - State: findings-acted
