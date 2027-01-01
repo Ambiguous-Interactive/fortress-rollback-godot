@@ -585,13 +585,15 @@ func _process(_delta: float) -> void:
 	var confirmed: int = lobby.game_match.peer.status().confirmed_frame
 	var slot: int = lobby.game_match.local_slot
 	var session_id: String = ""
+	var observed_ceiling: int = -1
 	if lobby.has_readied:
 		session_id = lobby.game_match.membership.handshake_message().session_id.hex_encode()
 	if lobby.game_match.has_started and observed != null:
 		current = lobby.game_match.peer.status().current_frame
 		confirmed = lobby.game_match.peer.status().confirmed_frame
-		var core: RefCounted = lobby.game_match.peer._core
+		var core: Session = lobby.game_match.peer._core
 		snapshots.merge(confirmed_snapshots(core, observed.saves), true)
+		observed_ceiling = snapshot_ceiling(core)
 	_capture_inputs(lobby)
 	var result: Dictionary = {
 		"state": lobby.state,
@@ -609,6 +611,7 @@ func _process(_delta: float) -> void:
 		"failure": lobby.game_match.failure,
 		"inputs": inputs,
 		"snapshots": snapshots,
+		"snapshot_ceiling": observed_ceiling,
 		"terminal_reason": lobby.game_match.peer.status().reason,
 		"failure_diagnostic": lobby.game_match.peer.diagnostics() if lobby.state == "failed" else { },
 		"failure_clocks": failure_clocks(lobby) if lobby.state == "failed" else [],
@@ -708,14 +711,19 @@ func _capture_inputs(lobby: ObservedLobby) -> void:
 		inputs.append(actual.bytes[0])
 
 
-static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
-	var result: Dictionary = { }
-	if core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
-		return result
+static func snapshot_ceiling(core: Session) -> int:
+	if core == null or core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
+		return -1
 	var status: Session.Types.Status = core.status()
 	var ceiling: int = mini(status.current_frame, status.confirmed_frame - 1)
 	if status.pending_rollback_frame != -1:
 		ceiling = mini(ceiling, status.pending_rollback_frame)
+	return maxi(ceiling, -1)
+
+
+static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
+	var result: Dictionary = { }
+	var ceiling: int = snapshot_ceiling(core)
 	# Callback bytes outlive the nine-slot game ring; receipt alone never proves repair.
 	for frame: int in saves:
 		if frame >= 0 and frame < MAX_OBSERVED_FRAMES and frame <= ceiling:

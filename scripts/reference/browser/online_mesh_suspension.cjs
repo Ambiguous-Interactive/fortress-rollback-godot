@@ -1,10 +1,10 @@
 // A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
-// The Python validator requires four canonical snapshots after the pause fence. The
-// sample gate must not demand more confirmations than that proof can cover.
+// The Python validator requires up to four retained canonical checkpoints after the pause
+// fence. The sample gate must not demand more confirmations than that proof can cover.
 const SUSPENSION_POST_FENCE_SNAPSHOTS = 4;
-// The browser bridge retains frames 0 through 255 for the canonical comparison.
-const INPUT_HISTORY_CAPACITY = 256;
+// The wide observer retains frames 0 through 8191 for the canonical comparison.
+const INPUT_HISTORY_CAPACITY = 8192;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.

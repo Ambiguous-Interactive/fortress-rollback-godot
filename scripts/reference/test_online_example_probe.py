@@ -986,7 +986,7 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertEqual(warmup['after'][0]['mesh_observation']['relay_peers_seen'],
                          warmup['before'][0]['mesh_observation']['relay_peers_seen'])
         self.assertEqual(warmup['after'][1]['mesh_observation']['relay_peers_seen'], [])
-        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 172)
+        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 200)
         try:
             validate_wide_mesh(warmup, 4, role='healthy')
         except ValueError as error:
@@ -1002,7 +1002,7 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             with self.subTest(trigger=trigger), self.assertRaisesRegex(
                     ValueError, r'before slot 0: relay_peers_seen=\[3\] expected=\[\]'):
                 validate_wide_mesh(warmup, 4, role='healthy')
-        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 172)
+        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 200)
 
     # Value: protects=slow wide-room replacement evidence beyond 256 frames;
     # fails_when=long history or sparse checkpoints are rejected or accepted unchecked;
@@ -1013,11 +1013,13 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertEqual(sorted(map(int, long['after'][0]['snapshots'])),
                          [*range(DENSE_SNAPSHOT_FRAMES), DENSE_SNAPSHOT_FRAMES,
                           DENSE_SNAPSHOT_FRAMES + SPARSE_SNAPSHOT_INTERVAL, DENSE_SNAPSHOT_FRAMES + 2 * SPARSE_SNAPSHOT_INTERVAL])
-        self.assertEqual(validate_wide_mesh(long, 4, role='healthy'), 1036)
+        self.assertEqual(sorted(map(int, long['before'][0]['snapshots'])), [0, 1])
+        self.assertEqual(long['before'][0]['inputs'], long['after'][0]['inputs'][:len(long['before'][0]['inputs'])])
+        self.assertEqual(validate_wide_mesh(long, 4, role='healthy'), 1044)
         truncated = copy.deepcopy(long)
         for peer in truncated['after']:
             peer['inputs'] = peer['inputs'][:256]
-        with self.assertRaisesRegex(ValueError, 'lost a confirmed frontier'):
+        with self.assertRaisesRegex(ValueError, 'does not cover its frontier'):
             validate_wide_mesh(truncated, 4, role='healthy')
         changed = copy.deepcopy(long)
         changed['after'][0]['snapshots']['272'] = '00'
@@ -1026,8 +1028,45 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         missing_sparse = copy.deepcopy(long)
         for peer in missing_sparse['after']:
             peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) < DENSE_SNAPSHOT_FRAMES}
-        with self.assertRaisesRegex(ValueError, 'omitted post-window canonical checkpoints'):
+        with self.assertRaisesRegex(ValueError, 'omitted canonical checkpoints'):
             validate_wide_mesh(missing_sparse, 4, role='healthy')
+        missing_dense = copy.deepcopy(long)
+        for peer in missing_dense['after']:
+            peer['snapshots'].pop('100')
+        with self.assertRaisesRegex(ValueError, 'omitted canonical checkpoints'):
+            validate_wide_mesh(missing_dense, 4, role='healthy')
+        boundary_stage = receipt(before_confirmed=DENSE_SNAPSHOT_FRAMES - 1, after_confirmed=300)
+        self.assertEqual(validate_wide_mesh(boundary_stage, 4, role='healthy'), 2056)
+        missing_boundary = copy.deepcopy(boundary_stage)
+        for peer in missing_boundary['after']:
+            peer['snapshots'].pop(str(DENSE_SNAPSHOT_FRAMES - 1))
+        with self.assertRaisesRegex(ValueError, 'omitted canonical checkpoints'):
+            validate_wide_mesh(missing_boundary, 4, role='healthy')
+        negative = copy.deepcopy(long)
+        negative['after'][0]['snapshots']['-1'] = negative['after'][0]['snapshots']['0']
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(negative, 4, role='healthy')
+        null_state = copy.deepcopy(long)
+        null_state['after'][0]['snapshots']['1'] = None
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(null_state, 4, role='healthy')
+        truncated_stage = copy.deepcopy(long)
+        truncated_stage['before'][0]['inputs'] = truncated_stage['before'][0]['inputs'][:2]
+        with self.assertRaisesRegex(ValueError, 'stage history does not cover its frontier'):
+            validate_wide_mesh(truncated_stage, 4, role='healthy')
+        foreign_stage_packet = copy.deepcopy(long)
+        foreign_stage_packet['before'][0]['direct']['1'] = foreign_stage_packet['after'][0]['direct']['1']
+        with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
+            validate_wide_mesh(foreign_stage_packet, 4, role='healthy')
+        pending_ceiling = copy.deepcopy(long)
+        for peer in pending_ceiling['after']:
+            peer['snapshot_ceiling'] = 200
+            peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) <= 200}
+        self.assertEqual(validate_wide_mesh(pending_ceiling, 4, role='healthy'), 812)
+        bad_ceiling = copy.deepcopy(long)
+        bad_ceiling['after'][0]['snapshot_ceiling'] = -1
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(bad_ceiling, 4, role='healthy')
         unobserved_ack = copy.deepcopy(long)
         raw = bytearray.fromhex(unobserved_ack['after'][0]['direct']['0'])
         struct.pack_into('<i', raw, 48, len(unobserved_ack['after'][0]['inputs']))
@@ -1040,15 +1079,29 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         unobserved_status['after'][0]['direct']['0'] = raw.hex()
         with self.assertRaisesRegex(ValueError, 'delayed input status invalid'):
             validate_wide_mesh(unobserved_status, 4, role='healthy')
-        sparse_cadence = copy.deepcopy(long)
-        for peer in sparse_cadence['before']:
-            peer['confirmed'] = DENSE_SNAPSHOT_FRAMES - 1
-        self.assertEqual(validate_wide_mesh(sparse_cadence, 4, role='healthy'), 1036)
+        packet = long['after'][0]['direct']['1']
+        sender = long['after'][1]
+        full_histories = {peer['slot']: peer['inputs'] for peer in long['after']}
+        self.assertEqual(validate_held_input(packet, sender, sender, minimum_inputs=24, players=4,
+                                             max_frames=MAX_OBSERVED_FRAMES, peer_histories=full_histories, receiver=0),
+                         (288, 12))
+        short_receiver = {slot: rows[:100] if slot == 0 else rows for slot, rows in full_histories.items()}
+        with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
+            validate_held_input(packet, sender, sender, minimum_inputs=24, players=4,
+                                max_frames=MAX_OBSERVED_FRAMES, peer_histories=short_receiver, receiver=0)
+        short_slot = {slot: rows[:100] if slot == 2 else rows for slot, rows in full_histories.items()}
+        with self.assertRaisesRegex(ValueError, 'delayed input status invalid'):
+            validate_held_input(packet, sender, sender, minimum_inputs=24, players=4,
+                                max_frames=MAX_OBSERVED_FRAMES, peer_histories=short_slot, receiver=0)
+        capped = bytearray.fromhex(packet)
+        struct.pack_into('<i', capped, 48, 302)
+        with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
+            validate_held_input(capped.hex(), sender, sender, minimum_inputs=24, players=4, max_frames=302, frame_limit=8192)
         boundary = receipt(after_confirmed=MAX_OBSERVED_FRAMES - 1)
         self.assertEqual(len(boundary['after'][0]['inputs']), MAX_OBSERVED_FRAMES)
-        self.assertEqual(validate_wide_mesh(boundary, 4, role='healthy'), 3008)
+        self.assertEqual(validate_wide_mesh(boundary, 4, role='healthy'), 3016)
         minimum = receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY + 1)
-        self.assertEqual(validate_wide_mesh(minimum, 4, role='healthy'), 164)
+        self.assertEqual(validate_wide_mesh(minimum, 4, role='healthy'), 172)
         with self.assertRaisesRegex(ValueError, 'must exceed its input boundary'):
             receipt(after_confirmed=MIXED_BROWSER_INPUT_BOUNDARY)
         with self.assertRaisesRegex(ValueError, 'delayed packet differs'):
@@ -1058,6 +1111,22 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
                                 minimum_inputs=24, players=4, max_frames=MAX_OBSERVED_FRAMES, frame_limit=302),
             (288, 12),
         )
+
+    # Value: protects=long-room repair and suspension witness windows;
+    # fails_when=they demand unsaved frames or skip producer-retained sparse checkpoints;
+    # seam=shared checkpoint windows
+    def test_long_room_repair_and_suspension_windows_follow_producer_retention(self):
+        from browser.online_mesh_suspension import stage_retained_checkpoints
+        from browser.online_turn_mesh import repair_window_checkpoints
+        self.assertEqual(repair_window_checkpoints(250, 1000), [251, 252, 253, 254, 255, 256])
+        self.assertEqual(repair_window_checkpoints(255, 1000), [256])
+        self.assertEqual(repair_window_checkpoints(300, 1000), [304])
+        self.assertEqual(repair_window_checkpoints(300, 302), [])
+        self.assertEqual(stage_retained_checkpoints(256, 256, 300, 299), [272, 288])
+        self.assertEqual(stage_retained_checkpoints(256, 256, 272, 271), [])
+        self.assertEqual(len(stage_retained_checkpoints(-1, -1, 48, 47)), 48)
+        self.assertEqual(stage_retained_checkpoints(-1, -1, 300, 299),
+                         [*range(256), 256, 272, 288])
 
     def test_bridge_wide_capture_constants_match_the_probe(self):
         source = (ROOT / 'scripts/reference/browser/online_bridge.gd').read_text(encoding='utf-8')

@@ -335,9 +335,10 @@ Chromium role room in Nightly 51499928931 while fallback still listed slot 6.
 Four-seat rooms retain the 30 s post-release wait.
 A slow replacement can keep the room on relay past 256 frames. The observer
 keeps original input history through 8,192 frames, every canonical boundary
-through frame 255 and a checkpoint every 16 frames after that. The validator
-checks those long-room checkpoints and input bytes instead of failing at the
-dense window.
+through frame 255 and a checkpoint every 16 frames after that. Receipts publish
+the effective snapshot ceiling, including pending rollbacks, and the validator
+checks those long-room checkpoints, stage histories and input bytes instead of
+failing at the dense window.
 
 The playable Chromium mesh also drops one direction at the receive callback
 while the original channel stays open. A private relay carrier supplies the
