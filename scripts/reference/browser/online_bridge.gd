@@ -716,7 +716,8 @@ static func snapshot_ceiling(core: Session) -> int:
 	if core == null or core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
 		return -1
 	var status: Session.Types.Status = core.status()
-	var ceiling: int = mini(status.current_frame, status.confirmed_frame - 1)
+	# Completed callbacks have saved every boundary below the current frame.
+	var ceiling: int = mini(status.current_frame - 1, status.confirmed_frame - 1)
 	if status.pending_rollback_frame != -1:
 		ceiling = mini(ceiling, status.pending_rollback_frame)
 	return maxi(ceiling, -1)
