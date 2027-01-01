@@ -401,13 +401,10 @@ class ObservedLobby:
 		promotion_mesh_boundary = { "generation": route.generation, "submitted": core.received_frames()[game_match.local_slot], "confirmed": core.status().confirmed_frame }
 
 
-	func request_promotion() -> void:
-		promotion = { "code": ERR_UNAVAILABLE }
-		if client != null and client.has_signal("mesh_promotion_result"):
-			client.connect("mesh_promotion_result", _record_promotion, CONNECT_ONE_SHOT)
-			promotion["code"] = promote_to_mesh()
-			if promotion.code != OK and client != null and client.is_connected("mesh_promotion_result", _record_promotion):
-				client.disconnect("mesh_promotion_result", _record_promotion)
+	func promote_to_mesh() -> Error:
+		var code: Error = super.promote_to_mesh()
+		promotion["code"] = code
+		return code
 
 
 	func _record_promotion(result: RefCounted) -> void:
@@ -791,7 +788,14 @@ func _command(value: Dictionary) -> void:
 		"watch_finalized_roster":
 			(scene.controller as ObservedLobby).watch_finalized_roster()
 		"promote_to_mesh":
-			(scene.controller as ObservedLobby).request_promotion()
+			var lobby: ObservedLobby = scene.controller as ObservedLobby
+			lobby.promotion = { "code": ERR_UNAVAILABLE }
+			if lobby.is_connected("mesh_promotion_result", lobby._record_promotion):
+				lobby.disconnect("mesh_promotion_result", lobby._record_promotion)
+			lobby.mesh_promotion_result.connect(lobby._record_promotion, CONNECT_ONE_SHOT)
+			var button: Button = scene.get("promote_button") as Button
+			if button != null and not button.disabled:
+				button.pressed.emit()
 		"capture_callbacks":
 			var lobby: Lobby = scene.controller as Lobby
 			old_callbacks.clear()

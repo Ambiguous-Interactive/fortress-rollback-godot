@@ -1,6 +1,9 @@
 class_name FortressOnlineLobby
 extends RefCounted
 
+## Server decision for the latest mesh promotion request: SessionPromoted or OperationFailed.
+signal mesh_promotion_result(result: RefCounted)
+
 const Callbacks = preload("res://examples/online/callbacks.gd")
 const Match = preload("res://examples/online/match.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
@@ -71,6 +74,7 @@ var _departure_started_us: int = -1
 var _leave_pending: PackedStringArray = []
 var _quiesced_for: PackedStringArray = []
 var _sending_departure_signal: bool = false
+var _promotion_pending: bool = false
 
 
 func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
@@ -277,20 +281,37 @@ func start() -> Error:
 	return code
 
 
-## Requests a server-issued mesh plan for the current relay match.
-## OK means the request was sent. The existing adapter applies an accepted plan.
-func promote_to_mesh() -> Error:
-	if _is_busy():
-		return ERR_BUSY
+## True while this lobby's creator can ask the server to replace a relay plan with a mesh plan.
+## The request is offered only for a GDScript WebRTC room currently playing on relay.
+func can_promote_to_mesh() -> bool:
+	if _is_busy() or _promotion_pending:
+		return false
 	if state != "playing" or not is_creator or backend != "legacy" or _requested_route != "mesh" or client == null:
+		return false
+	if not client.has_method("promote_to_mesh") or not client.has_signal("mesh_promotion_result"):
+		return false
+	return game_match.adapter.status().route in ["relay", "relay_required"]
+
+
+## Requests a server-issued mesh plan for the current relay match.
+## OK means the request was sent; mesh_promotion_result emits the server's decision.
+## The existing adapter applies an accepted plan.
+func promote_to_mesh() -> Error:
+	if _is_busy() or _promotion_pending:
+		return ERR_BUSY
+	if not can_promote_to_mesh():
 		return ERR_UNAVAILABLE
-	if not client.has_method("promote_to_mesh"):
-		return ERR_UNAVAILABLE
+	_promotion_pending = true
 	_is_servicing = true
 	var revision: int = _connection_revision
 	var code: Error = client.call("promote_to_mesh")
 	_is_servicing = false
-	return code if revision == _connection_revision and state == "playing" else ERR_UNAVAILABLE
+	if revision != _connection_revision or state != "playing":
+		_promotion_pending = false
+		return ERR_UNAVAILABLE
+	if code != OK:
+		_promotion_pending = false
+	return code
 
 
 func _start() -> Error:
@@ -540,6 +561,7 @@ func disconnect_room() -> void:
 	has_readied = false
 	all_ready = false
 	game_match.detach()
+	_promotion_pending = false
 	_departure_generation = ""
 	_departure_started_us = -1
 	_leave_pending.clear()
@@ -574,6 +596,8 @@ func _connect_callbacks() -> void:
 	client.connect("lobby_state_changed", _callbacks.on_lobby)
 	client.connect("protocol_error", _callbacks.on_protocol_error)
 	client.connect("server_error", _callbacks.on_server_error)
+	if client.has_signal("mesh_promotion_result"):
+		client.connect("mesh_promotion_result", _callbacks.on_mesh_promotion_result)
 	for signal_name: String in ["connection_failed", "authentication_error", "room_join_failed", "reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]:
 		client.connect(signal_name, _callbacks.on_failure)
 
@@ -626,9 +650,18 @@ func _on_mesh_departure() -> void:
 	_fail("Room membership or transport lifetime changed.")
 
 
+func _on_mesh_promotion_result(result: Variant) -> void:
+	if _closing or state != "playing":
+		return
+	_promotion_pending = false
+	if result is RefCounted:
+		mesh_promotion_result.emit(result)
+
+
 func _fail(reason: String) -> void:
 	if state in ["failed", "leaving"]:
 		return
+	_promotion_pending = false
 	var keep_mesh: bool = game_match.adapter.has_retained_mesh()
 	state = "failed"
 	message = reason + " Leave, then create or join a fresh room."

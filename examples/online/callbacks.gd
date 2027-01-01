@@ -37,6 +37,10 @@ func on_server_error(_message: Variant = null, code: Variant = null, _extra: Var
 		on_failure()
 
 
+func on_mesh_promotion_result(result: Variant) -> void:
+	_dispatch("_on_mesh_promotion_result", [result])
+
+
 func on_mesh_departure() -> void:
 	_dispatch("_on_mesh_departure", [])
 
