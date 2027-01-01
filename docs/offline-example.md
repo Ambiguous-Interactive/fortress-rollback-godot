@@ -48,7 +48,7 @@ Keep the directory names: the scene uses explicit `res://` preloads.
 The addon does not need an editor plugin or autoload.
 Set the scene as the main scene to run it with F5 or export it.
 The [clean-project helper](../scripts/reference/clean_project.py) stages this
-example plus the integration and peer examples in one command. Pass
+example plus the integration, peer and spectator examples in one command. Pass
 `--addon-archive` to use a built [addon candidate](package.md) from the same
 checkout.
 

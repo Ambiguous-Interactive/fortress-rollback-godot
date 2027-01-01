@@ -26,7 +26,7 @@ for _path in (Path(__file__).resolve().parent, ROOT / "scripts"):
 
 from package_addon import snapshot  # noqa: E402
 
-EXAMPLES = ("offline", "integration", "peer")
+EXAMPLES = ("offline", "integration", "peer", "spectator")
 PROJECT = """config_version=5
 
 [application]

@@ -6,8 +6,8 @@ Open `examples/peer/peer.tscn` in Godot 4.3 or later and run the scene (F6), or:
 godot --path . examples/peer/peer.tscn
 ```
 
-To create a clean project with the runtime addon and the offline, integration
-and peer examples, run from the repository root:
+To create a clean project with the runtime addon and the offline, integration,
+peer and spectator examples, run from the repository root:
 
 ```sh
 python3 scripts/reference/clean_project.py --project /path/to/new-project

@@ -41,8 +41,9 @@ For a complete online example with its separate SDK installation, follow the
 redistributed in this archive. The [supported features](supported.md) page
 states what the shipped addon supports and what it deliberately does not.
 
-To create a clean project with the archived addon and the offline, integration and
-peer examples, run this from the same checkout that built the archive:
+To create a clean project with the archived addon and the offline, integration,
+peer and spectator examples, run this from the same checkout that built the
+archive:
 
 ```sh
 python3 scripts/reference/clean_project.py --project /path/to/new-project \
@@ -51,7 +52,8 @@ python3 scripts/reference/clean_project.py --project /path/to/new-project \
 
 The command refuses a nonempty destination and checks that the archive matches
 the checkout runtime files before writing. It writes only runtime addon files,
-the three local examples and a minimal project.
+the four local examples (offline, integration, peer and spectator) and a
+minimal project.
 
 ## Verify a candidate locally
 
