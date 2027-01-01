@@ -1,14 +1,19 @@
 // A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
-// The Python validator requires four canonical snapshots after the pause fence. The
-// sample gate must not demand more confirmations than that proof can cover.
+// The Python validator requires up to four retained canonical checkpoints after the pause
+// fence. The sample gate must not demand more confirmations than that proof can cover.
 const SUSPENSION_POST_FENCE_SNAPSHOTS = 4;
-// The browser bridge retains frames 0 through 255 for the canonical comparison.
-const INPUT_HISTORY_CAPACITY = 256;
+// The wide observer retains frames 0 through 8191 for the canonical comparison.
+const INPUT_HISTORY_CAPACITY = 8192;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
 const SUSPENSION_WAIT_CAP_MS = 30000;
+
+// Mirror online_bridge.gd snapshot retention: dense below 256, then every 16 frames.
+function retainedCheckpointAtOrAfter(frame) {
+  return frame < 256 ? frame : Math.ceil(frame / 16) * 16;
+}
 
 // Value: protects the relay-confirmation wait from a fixed wall-clock assumption; fails_when
 // the bound ignores the page's measured confirmation gap or the suspension's own gap.
@@ -39,6 +44,7 @@ function waitForConfirmedRestoredRoute(expected) {
   const active = state.mesh_observation.relay_peers;
   const { direct, relay } = window.fortressWideMesh.suspension.after();
   const ready = state.state === 'playing' && state.confirmed >= expected.frontier
+    && state.snapshot_ceiling >= expected.checkpoint
     && state.host_now_us >= expected.hostTime
     && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
     && expected.direct.every(slot => slot in direct)
@@ -51,6 +57,7 @@ function waitForConfirmedRestoredRoute(expected) {
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFenceSnapshots }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
+  const checkpointAtOrAfter = frame => frame < 256 ? frame : Math.ceil(frame / 16) * 16;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
   if (Object.values(originals).some(channel => channel?.readyState !== 'open' || channel.ordered || channel.maxPacketLifeTime !== 1))
     throw new Error('original unreliable channels must be open before suspension');
@@ -155,7 +162,10 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFe
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1 && row.latestCommonInput > cut);
+      const checkpoint = checkpointAtOrAfter(cut + 2);
+      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1
+        && row.latestCommonInput > cut
+        && Math.max(-1, ...Object.keys(row.state.snapshots).map(Number)) >= checkpoint);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -207,6 +217,26 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations, why });
     throw new Error('suspended mesh did not confirm original gameplay on open channels through relay within ' + measured, { cause: error });
   }
+  // Bind every phase history to the same settled collection point. Each page's
+  // during sample is captured independently; a relay packet received before one
+  // page's sample can carry a sender input that another page had already sent.
+  // Refresh all local histories together after every during sample resolves so
+  // every post-fence packet is covered by a captured phase history.
+  const duringHistories = await all((page, index) => {
+    const sample = during[index];
+    return page.evaluate(function duringInputs(expected) {
+      const state = window.fortressOnline;
+      if (!state || state.state !== 'playing' || state.room !== expected.room || state.room_id !== expected.room_id
+          || state.game_lifetime !== expected.game_lifetime || state.session_id !== expected.session_id) return null;
+      return state.inputs;
+    }, { room: sample.room, room_id: sample.room_id, game_lifetime: sample.game_lifetime, session_id: sample.session_id });
+  });
+  for (const [index, sample] of during.entries()) {
+    const inputs = duringHistories[index];
+    if (!Array.isArray(inputs) || !Number.isInteger(sample.confirmed) || inputs.length <= sample.confirmed)
+      throw new Error('suspended mesh input history did not cover the during sample');
+    sample.inputs = inputs;
+  }
   const duringFrontier = Math.max(...during.map(peer => peer.confirmed));
   let restored;
   try {
@@ -229,6 +259,7 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const after = await all(async (page, index) => {
     const handle = await wait(page, waitForConfirmedRestoredRoute, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), {
       frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
+      checkpoint: retainedCheckpointAtOrAfter(restored[index] + 2),
       hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
       direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot),
     });
@@ -269,4 +300,5 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
 }
 
 module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
-  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS, SUSPENSION_WAIT_CAP_MS };
+  retainedCheckpointAtOrAfter, INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS,
+  SUSPENSION_WAIT_CAP_MS };

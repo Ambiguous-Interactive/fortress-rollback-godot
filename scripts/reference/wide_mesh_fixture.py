@@ -8,7 +8,8 @@ route observation directly, which is what the route acceptance rules are about.
 import hashlib
 import struct
 
-from online_example_probe import MIXED_BROWSER_INPUT_BOUNDARY, expected_states
+from online_example_probe import (DENSE_SNAPSHOT_FRAMES, MAX_OBSERVED_FRAMES, MIXED_BROWSER_INPUT_BOUNDARY,
+                                  SPARSE_SNAPSHOT_INTERVAL, expected_states)
 from wire import INPUT_HEADER
 
 COUNT = 4
@@ -27,26 +28,29 @@ def _history(slot, frames):
     return [(frame * 17 + slot * 31 + 1) & 15 for frame in range(frames)]
 
 
-def _held_input(slot, history, start, count, players=COUNT):
+def _held_input(slot, history, start, count, players=COUNT, *, ack=-1, received=None):
     """One direct input packet in the shipped v3 layout `validate_held_input` reads."""
+    if received is None:
+        received = min(250, len(history) - 1)
     raw = bytearray(INPUT_HEADER)
     raw += bytes.fromhex('a1' * 16)
     raw += hashlib.sha256(uuid(slot).encode('ascii')).digest()[:8]
     raw += (1).to_bytes(8, 'little')
     raw += bytes(4)  # length, filled after the payload is complete
-    raw += struct.pack('<iiH', start, -1, count) + bytes([1, slot, players])
+    raw += struct.pack('<iiH', start, ack, count) + bytes([1, slot, players])
     for _ in range(players):
-        raw += struct.pack('<BiH', 0, 250, 0)
+        raw += struct.pack('<BiH', 0, received, 0)
     raw += struct.pack('<I', count) + bytes(history[start:start + count])
     raw[40:44] = struct.pack('<I', len(raw) - 44)
     return raw.hex()
 
 
 def _sampled(states, confirmed):
-    """Canonical rows the validator may compare: every boundary row plus later samples."""
-    rows = {str(frame): states[frame] for frame in range(MIXED_BROWSER_INPUT_BOUNDARY + 1)}
-    rows.update({str(frame): states[frame] for frame in range(MIXED_BROWSER_INPUT_BOUNDARY + 1, confirmed, 4)})
-    return rows
+    """Canonical rows the producer retains: dense below 256, then every 16 frames."""
+    return {
+        str(frame): states[frame] for frame in range(max(confirmed, 0))
+        if frame < DENSE_SNAPSHOT_FRAMES or frame % SPARSE_SNAPSHOT_INTERVAL == 0
+    }
 
 
 def _activation(local_slot, remote_slot, order, trigger):
@@ -66,11 +70,12 @@ def _activation(local_slot, remote_slot, order, trigger):
     }
 
 
-def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_peers_seen=(), activations=()):
+def _stage(slot, *, confirmed, sampled, direct, channels, inputs,
+           relay_peers=(), relay_peers_seen=(), activations=()):
     return {
         'slot': slot,
         'uuid': uuid(slot),
-        'inputs': _history(slot, AFTER_CONFIRMED + 2),
+        'inputs': inputs,
         'session_id': 'a1' * 16,
         'room': 'room',
         'room_id': 'room-id',
@@ -79,8 +84,11 @@ def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_
         'state': 'playing',
         'failure': '',
         'terminal_reason': 0,
+        'frame': max(confirmed + 1, 0),
         'confirmed': confirmed,
+        'pending_rollback_frame': -1,
         'snapshots': sampled,
+        'snapshot_ceiling': max(-1, confirmed - 1),
         'mesh_setup': {'game_slots': COUNT, 'configured_poll_packets': 256, 'socket_poll_packets': 256},
         'mesh_observation': {
             'route': 'mesh',
@@ -97,7 +105,8 @@ def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_
     }
 
 
-def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
+def receipt(*, warmup_relay=None, warmup_trigger='receive_silence', before_confirmed=BEFORE_CONFIRMED,
+            after_confirmed=AFTER_CONFIRMED):
     """A passing healthy room, optionally recording a warmup relay transition.
 
     `warmup_relay` is `(watcher_slot, remote_slot)`: that page saw the remote
@@ -109,14 +118,30 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
     """
     if warmup_trigger not in ('receive_silence', 'plan_revision'):
         raise ValueError('a warmup relay trigger is receive_silence or plan_revision')
-    histories = [_history(slot, AFTER_CONFIRMED + 2) for slot in range(COUNT)]
-    states = expected_states(histories, AFTER_CONFIRMED)
+    if not MIXED_BROWSER_INPUT_BOUNDARY < after_confirmed < MAX_OBSERVED_FRAMES:
+        raise ValueError('a wide-mesh fixture confirmation must exceed its input boundary and fit the observed frame window')
+    if not -1 <= before_confirmed < after_confirmed:
+        raise ValueError('a wide-mesh fixture start confirmation must precede its final confirmation')
+    history_frames = min(MAX_OBSERVED_FRAMES, max(AFTER_CONFIRMED + 2, after_confirmed + 2))
+    histories = [_history(slot, history_frames) for slot in range(COUNT)]
+    before_frames = min(history_frames, max(12, before_confirmed + 3))
+    before_histories = [rows[:before_frames] for rows in histories]
+    states = expected_states(histories, after_confirmed)
     watcher, remote = warmup_relay if warmup_relay is not None else (None, None)
     if watcher is not None:
         if not 0 <= watcher < COUNT or not 0 <= remote < COUNT or watcher == remote:
             raise ValueError('a warmup relay transition names two distinct seats')
-    before_direct = {str(peer): _held_input(peer, histories[peer], 0, 12) for peer in range(COUNT)}
-    after_direct = {str(peer): _held_input(peer, histories[peer], AFTER_CONFIRMED - 12, 12) for peer in range(COUNT)}
+    before_direct = {str(peer): _held_input(peer, before_histories[peer], 0, 12) for peer in range(COUNT)}
+    long = after_confirmed >= DENSE_SNAPSHOT_FRAMES
+    ack = after_confirmed - 1 if long else -1
+    received = after_confirmed - 2 if long else None
+    after_start = after_confirmed - 12
+    if after_start + 12 <= before_confirmed + 1:
+        after_start = before_confirmed - 10
+    after_direct = {
+        str(peer): _held_input(peer, histories[peer], after_start, 12, ack=ack, received=received)
+        for peer in range(COUNT)
+    }
     # One physical channel per peer, stable across every stage of the room.
     channels = {str(peer): peer + 1 for peer in range(COUNT)}
 
@@ -127,13 +152,14 @@ def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
         return [_activation(slot, remote, 1, warmup_trigger)] if watcher == slot else []
 
     before = [
-        _stage(slot, confirmed=BEFORE_CONFIRMED, sampled={}, direct=before_direct, channels=channels,
-               relay_peers_seen=seen_for(slot), activations=activations_for(slot))
+        _stage(slot, confirmed=before_confirmed, sampled=_sampled(states, before_confirmed), direct=before_direct,
+               channels=channels, inputs=before_histories[slot], relay_peers_seen=seen_for(slot),
+               activations=activations_for(slot))
         for slot in range(COUNT)
     ]
     after = [
-        _stage(slot, confirmed=AFTER_CONFIRMED, sampled=_sampled(states, AFTER_CONFIRMED),
-               direct=after_direct, channels=channels, relay_peers_seen=seen_for(slot))
+        _stage(slot, confirmed=after_confirmed, sampled=_sampled(states, after_confirmed),
+               direct=after_direct, channels=channels, inputs=histories[slot], relay_peers_seen=seen_for(slot))
         for slot in range(COUNT)
     ]
     return {

@@ -16,6 +16,12 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const ReplayPlayer = preload("res://addons/fortress_rollback/core/replay_player.gd")
 # A 16 KiB replay becomes 32 KiB of hex; reserve bounded JSON field overhead.
 const MAX_COMMAND_CHARS: int = 2 * 16384 + 1024
+# Wide rooms keep playing over relay while replacement signaling retries. Keep
+# every canonical boundary through the dense window and sparse checkpoints after
+# it so a slow replacement still has bounded post-recovery evidence.
+const MAX_OBSERVED_FRAMES: int = 8192
+const DENSE_SNAPSHOT_FRAMES: int = 256
+const SPARSE_SNAPSHOT_INTERVAL: int = 16
 
 
 ## Bounded summary of the host's service cadence and of its confirmation waits.
@@ -479,6 +485,7 @@ class ObservedGame:
 	var predicted_boundary: String = ""
 	var lifetime: int = 0
 	var predicted_inputs: Dictionary = { }
+	var wide_mesh: bool = false
 
 
 	func simulate_frame(input_frame: int, frame_inputs: Types.FrameInputs) -> bool:
@@ -497,7 +504,10 @@ class ObservedGame:
 
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
-		if result.ok and saved_frame < 256:
+		var kept: bool = (
+			saved_frame >= 0 and saved_frame < MAX_OBSERVED_FRAMES and (saved_frame < DENSE_SNAPSHOT_FRAMES or (wide_mesh and saved_frame % SPARSE_SNAPSHOT_INTERVAL == 0))
+		)
+		if result.ok and kept:
 			var bytes: String = canonical_bytes().hex_encode()
 			saves[saved_frame] = bytes
 			if restores == 0 and predicted_frame >= 2 and saved_frame == predicted_frame + 1 and predicted_boundary.is_empty():
@@ -522,6 +532,7 @@ var scene: Node2D
 var observed: ObservedGame
 var inputs: Array[int] = []
 var snapshots: Dictionary = { }
+var last_snapshot_ceiling: int = -1
 var command_id: int = 0
 var old_callbacks: Array[Dictionary] = []
 var stale_callbacks: Dictionary = { }
@@ -565,22 +576,30 @@ func _process(_delta: float) -> void:
 		observed = ObservedGame.new(lobby.player_count)
 		game_lifetime += 1
 		observed.lifetime = game_lifetime
+		observed.wide_mesh = lobby.observe_wide_mesh
 		observed.is_corrupt = JavaScriptBridge.eval("window.fortressOnlineCorrupt || false")
 		observed.report_mesh_load = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordLoad)"))
 		lobby.game_match.game = observed
 		inputs.clear()
 		snapshots.clear()
+		last_snapshot_ceiling = -1
 	var current: int = lobby.game_match.peer.status().current_frame
 	var confirmed: int = lobby.game_match.peer.status().confirmed_frame
 	var slot: int = lobby.game_match.local_slot
 	var session_id: String = ""
+	var observed_ceiling: int = last_snapshot_ceiling
 	if lobby.has_readied:
 		session_id = lobby.game_match.membership.handshake_message().session_id.hex_encode()
 	if lobby.game_match.has_started and observed != null:
 		current = lobby.game_match.peer.status().current_frame
 		confirmed = lobby.game_match.peer.status().confirmed_frame
-		var core: RefCounted = lobby.game_match.peer._core
+		var core: Session = lobby.game_match.peer._core
 		snapshots.merge(confirmed_snapshots(core, observed.saves), true)
+		var live_ceiling: int = snapshot_ceiling(core)
+		if live_ceiling >= 0:
+			last_snapshot_ceiling = live_ceiling
+		observed_ceiling = last_snapshot_ceiling
+	var published_snapshots: Dictionary = snapshots_through(snapshots, observed_ceiling)
 	_capture_inputs(lobby)
 	var result: Dictionary = {
 		"state": lobby.state,
@@ -595,9 +614,11 @@ func _process(_delta: float) -> void:
 		"relay_pending": lobby.game_match.relay.status().pending_packets,
 		"frame": current,
 		"confirmed": confirmed,
+		"pending_rollback_frame": lobby.game_match.peer.status().pending_rollback_frame,
 		"failure": lobby.game_match.failure,
 		"inputs": inputs,
-		"snapshots": snapshots,
+		"snapshots": published_snapshots,
+		"snapshot_ceiling": observed_ceiling,
 		"terminal_reason": lobby.game_match.peer.status().reason,
 		"failure_diagnostic": lobby.game_match.peer.diagnostics() if lobby.state == "failed" else { },
 		"failure_clocks": failure_clocks(lobby) if lobby.state == "failed" else [],
@@ -689,24 +710,44 @@ func _capture_inputs(lobby: ObservedLobby) -> void:
 	if observed == null or core == null or slot < 0:
 		return
 	var receipt: int = core.received_frames()[slot]
-	while inputs.size() <= mini(receipt, 255):
+	var limit: int = MAX_OBSERVED_FRAMES - 1 if lobby.observe_wide_mesh else DENSE_SNAPSHOT_FRAMES - 1
+	while inputs.size() <= mini(receipt, limit):
 		var actual: Queue.Result = core._queues[slot].retained_confirmed_input(inputs.size())
 		if actual.code != Queue.Code.OK:
 			break
 		inputs.append(actual.bytes[0])
 
 
-static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
-	var result: Dictionary = { }
-	if core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
-		return result
+static func snapshot_ceiling(core: Session) -> int:
+	if core == null or core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
+		return -1
 	var status: Session.Types.Status = core.status()
-	var ceiling: int = mini(status.current_frame, status.confirmed_frame - 1)
+	# Completed callbacks have saved every boundary below the current frame.
+	var ceiling: int = mini(status.current_frame - 1, status.confirmed_frame - 1)
 	if status.pending_rollback_frame != -1:
 		ceiling = mini(ceiling, status.pending_rollback_frame)
+	return maxi(ceiling, -1)
+
+
+static func snapshots_through(snapshots: Dictionary, ceiling: int) -> Dictionary:
+	if ceiling < 0:
+		return { }
+	for frame: String in snapshots:
+		if int(frame) > ceiling:
+			var result: Dictionary = { }
+			for kept: String in snapshots:
+				if int(kept) <= ceiling:
+					result[kept] = snapshots[kept]
+			return result
+	return snapshots
+
+
+static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
+	var result: Dictionary = { }
+	var ceiling: int = snapshot_ceiling(core)
 	# Callback bytes outlive the nine-slot game ring; receipt alone never proves repair.
 	for frame: int in saves:
-		if frame >= 0 and frame < 256 and frame <= ceiling:
+		if frame >= 0 and frame < MAX_OBSERVED_FRAMES and frame <= ceiling:
 			result[str(frame)] = saves[frame]
 	return result
 

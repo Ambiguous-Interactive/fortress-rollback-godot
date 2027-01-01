@@ -5,7 +5,8 @@ import hashlib
 import json
 
 from browser.webrtc_runner import run_browser
-from online_example_probe import expected_states, validate_held_input
+from online_example_probe import (MAX_OBSERVED_FRAMES, expected_states, snapshot_retained, validate_held_input,
+                                  validate_observed_snapshots)
 from wire import decode_relay_carrier
 
 MODES = ('healthy', 'cut', 'watch-disabled')
@@ -36,13 +37,23 @@ def validate_identity(current, original):
             'mesh plan changed')
 
 
-def validate_packet(wire, donor, frame=None):
-    first, count = validate_held_input(wire, donor, donor, minimum_inputs=8, players=4)
+def repair_checkpoint(missing):
+    for frame in range(max(missing + 1, 0), MAX_OBSERVED_FRAMES):
+        if snapshot_retained(frame):
+            return frame
+    return None
+
+
+def validate_packet(wire, donor, frame=None, *, peer_histories=None, receiver=None):
+    first, count = validate_held_input(
+        wire, donor, donor, minimum_inputs=8, players=4, max_frames=MAX_OBSERVED_FRAMES,
+        peer_histories=peer_histories, receiver=receiver,
+    )
     require(frame is None or first <= frame < first + count, 'packet omits the missing original frame')
     return first + count - 1
 
 
-def validate_repair(after, donor, release, pending):
+def validate_repair(after, donor, release, pending, *, peer_histories=None, receiver=None):
     frame = pending['frame']
     sample = after[0]
     carrier = sample.get('relay_repair', {})
@@ -54,7 +65,7 @@ def validate_repair(after, donor, release, pending):
     header = '4653523101' + sample['session_id'] + source + sample['uuid'].replace('-', '')
     require(sender == source and envelope[:106] == header, 'repair carrier was not private and addressed')
     wire = envelope[114:]
-    validate_packet(wire, donor, frame)
+    validate_packet(wire, donor, frame, peer_histories=peer_histories, receiver=receiver)
     require(wire[64:80] == pending['wire'][64:80], 'repair packet changed the donor connection identity')
     repair = sample['turn_repair']
     require(repair.get('accepted') is True and repair['slot'] == donor['slot'] and repair['frame'] == frame and repair['wire'] == wire
@@ -70,10 +81,29 @@ def validate_room(result, mode):
             'missing browser seat')
     roster = {peer['uuid'] for peer in before}
     owners = {peer['slot']: peer for peer in after}
-    require(len(roster) == 4 and set(owners) == set(range(4)) and len({row['session_id'] for row in before}) == 1
+    before_map = {peer['slot']: peer for peer in before}
+    require(len(roster) == 4 and set(owners) == set(range(4)) and set(before_map) == set(range(4))
+            and all(before_map[slot]['uuid'] == owners[slot]['uuid'] for slot in range(4))
+            and len({row['session_id'] for row in before}) == 1
             and len({row['room_id'] for row in before}) == 1, 'four-seat room or session roster differs')
-    original = [owners[slot]['inputs'] for slot in range(4)]
-    expected = expected_states(original, min(map(len, original)))
+    original = [owners[slot].get('inputs') for slot in range(4)]
+    require(all(isinstance(rows, list) and 1 <= len(rows) <= MAX_OBSERVED_FRAMES
+                and all(type(value) is int and 0 <= value <= 15 for value in rows) for rows in original),
+            'online TURN input history is invalid')
+    common = min(map(len, original))
+    expected = expected_states(original, common)
+    for mapping in (before_map, owners):
+        for slot, peer in mapping.items():
+            inputs = peer.get('inputs')
+            tail = owners[slot]['inputs']
+            confirmed = peer.get('confirmed')
+            require(isinstance(inputs, list) and len(inputs) <= MAX_OBSERVED_FRAMES
+                    and inputs == tail[:len(inputs)] and type(confirmed) is int and -1 <= confirmed < len(inputs)
+                    and confirmed < common, 'online TURN stage history does not cover its frontier')
+    require(all(len(before_map[slot]['inputs']) <= len(owners[slot]['inputs']) for slot in range(4)),
+            'online TURN stage history does not cover its frontier')
+    before_histories = {slot: before_map[slot]['inputs'] for slot in range(4)}
+    after_histories = {slot: owners[slot]['inputs'] for slot in range(4)}
     pending = result['pending']
     missing = pending['frame']
     donor = after[1]
@@ -82,7 +112,7 @@ def validate_room(result, mode):
             and pending['boundary'] != expected[missing + 1] and pending['held'] > 0
             and pending['held_us'] <= pending['us'] < release[0]['us'] < pending['held_us'] + 1200000,
             'correction was not pending when the TURN action began')
-    validate_packet(pending['wire'], donor, missing)
+    validate_packet(pending['wire'], donor, missing, peer_histories=after_histories, receiver=after[0]['slot'])
 
     comparisons = 0
     for index, (start, action, end, teardown) in enumerate(zip(before, release, after, result['teardown'], strict=True)):
@@ -99,13 +129,26 @@ def validate_room(result, mode):
                     and all(type(value) is int and 0 <= value <= QUEUE_CAP for value in peaks.values()), 'mesh queue packet cap exceeded')
             require(all(type(value) is int and 0 <= value <= 1048576 for value in sample['turn_queue_bytes'].values())
                     and len(sample['turn_queue_bytes']) == 4, 'mesh queue byte cap exceeded')
-            require(all(expected.get(int(frame)) == value and int(frame) < sample['confirmed'] for frame, value in sample['snapshots'].items()),
-                    'canonical game state differs from original inputs')
-            comparisons += len(sample['snapshots'])
+        start_snapshots = validate_observed_snapshots(
+            start, expected, omitted='repaired canonical boundary or later frames missing',
+            diverged='canonical game state differs from original inputs',
+        )
+        end_snapshots = validate_observed_snapshots(
+            end, expected, omitted='repaired canonical boundary or later frames missing',
+            diverged='canonical game state differs from original inputs',
+        )
+        comparisons += len(start_snapshots) + len(end_snapshots)
         validate_live_browser(start, uuids, 'browser_peers')
         validate_live_browser(action, uuids, 'peers')
         require(start['state'] == 'playing' and start['confirmed'] >= 8 and not start['mesh_observation']['relay_peers_seen']
                 and set(start['direct']) == {str(peer['slot']) for peer in before if peer['uuid'] in uuids}, 'incomplete initial direct play')
+        for sender_slot in range(4):
+            if sender_slot == start['slot']:
+                continue
+            direct = start['direct'].get(str(sender_slot))
+            require(isinstance(direct, dict) and isinstance(direct.get('wire'), str),
+                    'incomplete initial direct play')
+            validate_packet(direct['wire'], before_map[sender_slot], peer_histories=before_histories, receiver=start['slot'])
         require(teardown == {'channels': 9, 'channels_closed': 9, 'connections': teardown['connections'],
                              'connections_closed': teardown['connections'], 'ice_closed': teardown['connections'],
                              'websockets': 1, 'websockets_closed': 1} and teardown['connections'] >= 3, 'incomplete physical teardown')
@@ -116,26 +159,31 @@ def validate_room(result, mode):
             require(set(routes['relay_peers']) == set(routes['relay_peers_seen']) == uuids - unaffected, 'an unaffected link changed route')
             require(end['state'] == 'playing' and not end['failure'] and end['terminal_reason'] == 0
                     and end['confirmed'] >= max(result['frontiers'] + [pending['predicted']]) + 12, 'play did not advance beyond the cut')
-            checkpoints = range(missing + 1, missing + 8)
-            require(all(end['snapshots'].get(str(frame)) == expected[frame] for frame in checkpoints), 'repaired canonical boundary or later frames missing')
+            checkpoint = repair_checkpoint(missing)
+            require(checkpoint is not None and checkpoint <= end['snapshot_ceiling']
+                    and checkpoint in end_snapshots and checkpoint in expected
+                    and end_snapshots[checkpoint] == expected[checkpoint],
+                    'repaired canonical boundary or later frames missing')
             direct_senders = {peer['uuid'] for peer in before if str(peer['slot']) in end['direct']}
             require(direct_senders == unaffected, 'post-action direct traffic contains the wrong links')
             for peer in after:
                 if peer['uuid'] in unaffected:
                     received = end['direct'][str(peer['slot'])]
-                    require(received['us'] > action['us'] and validate_packet(received['wire'], peer) > max(result['frontiers']),
+                    require(received['us'] > action['us']
+                            and validate_packet(received['wire'], owners[peer['slot']],
+                                                peer_histories=after_histories, receiver=end['slot']) > max(result['frontiers']),
                             'unaffected link carried only pre-cut direct input')
         else:
             require(not end['mesh_observation']['relay_peers_seen'] and not end['turn_repair'], 'disabled watch admitted relay')
     if mode == 'cut':
         require(after[0]['restores'] > pending['restores'], 'play resumed without a rollback restore')
-        validate_repair(after, donor, release[0], pending)
+        validate_repair(after, donor, release[0], pending, peer_histories=after_histories, receiver=after[0]['slot'])
     elif mode == 'healthy':
         sample = after[0]
         direct = sample.get('direct_repair', {})
         require(not sample.get('relay_repair') and not sample['turn_repair'] and direct.get('us', -1) > release[0]['us']
                 and sample['restores'] > pending['restores'], 'healthy room did not repair through the intact TURN route')
-        validate_packet(direct['wire'], donor, missing)
+        validate_packet(direct['wire'], donor, missing, peer_histories=after_histories, receiver=after[0]['slot'])
     else:
         sample = after[0]
         require(sample['state'] == 'failed' and sample['confirmed'] < missing
@@ -178,13 +226,17 @@ def verify_cut_controls(result):
     def remove_direct_pair(sample):
         sample['after'][2]['direct'].pop(str(sample['after'][0]['slot']))
 
+    def remove_repaired_state(sample):
+        checkpoint = repair_checkpoint(sample['pending']['frame'])
+        if checkpoint is not None:
+            sample['after'][3]['snapshots'].pop(str(checkpoint), None)
+
     controls = (
         ('no_physical_cut', 'missing physical TURN process exit', lambda sample: sample['turn'].update(exit=None)),
         ('missing_accepted_wire', 'accepted repair bytes differ', lambda sample: sample['after'][0]['turn_repair'].update(wire='00')),
         ('wrong_relay_carrier', 'repair carrier was not private', change_relay_carrier),
         ('missing_healthy_pair', 'post-action direct traffic', remove_direct_pair),
-        ('missing_repaired_state', 'repaired canonical boundary',
-         lambda sample: sample['after'][3]['snapshots'].pop(str(sample['pending']['frame'] + 1))),
+        ('missing_repaired_state', 'repaired canonical boundary', remove_repaired_state),
     )
     rejected = []
     for name, reason, mutate in controls:

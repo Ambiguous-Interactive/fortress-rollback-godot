@@ -3,7 +3,8 @@ from copy import deepcopy
 import hashlib
 import struct
 
-from online_example_probe import INPUT_DELAY, MIXED_BROWSER_INPUT_BOUNDARY, expected_states, relay_input_carrier, validate_held_input
+from online_example_probe import (INPUT_DELAY, MAX_OBSERVED_FRAMES, MIXED_BROWSER_INPUT_BOUNDARY, expected_states,
+                                  relay_input_carrier, snapshot_retained, validate_held_input, validate_observed_snapshots)
 from wire import INPUT_HEADER
 
 WIDE_MESH_SILENCE_US = 1200000
@@ -98,7 +99,17 @@ def _validate_gap(evidence, before, during):
 
 
 def _covers_snapshot(first, count, snapshots, fence):
-    return any(fence < frame - 1 and first <= frame - 1 < first + count for frame in snapshots)
+    latest = max(snapshots, default=-1)
+    if latest <= fence:
+        return False
+    return any(frame < latest for frame in range(max(first, fence + 1), first + count))
+
+
+def stage_retained_checkpoints(previous, fence, confirmed, ceiling):
+    if confirmed <= 0:
+        return []
+    return [frame for frame in range(max(previous, fence) + 1, confirmed)
+            if frame <= ceiling and snapshot_retained(frame)]
 
 
 def _validate_wait(result, before):
@@ -127,9 +138,31 @@ def validate_suspended_mesh(result, *, silent):
     roster = {peer['uuid'].replace('-', ''): peer for peer in after}
     require(set(owners) == set(range(4)) and len(roster) == 4
             and all(len({peer[key] for peer in after}) == 1 for key in ('session_id', 'room', 'room_id')), 'changed suspended room roster')
-    histories = [owners[slot]['inputs'] for slot in range(4)]
+    histories = [owners[slot].get('inputs') for slot in range(4)]
+    require(all(isinstance(rows, list) and 1 <= len(rows) <= MAX_OBSERVED_FRAMES
+                and all(type(value) is int and 0 <= value <= 15 for value in rows) for rows in histories),
+            'suspended mesh input history is invalid')
     common = min(map(len, histories))
     canonical = expected_states(histories, common)
+    phase_maps = {
+        'start': {peer['slot']: peer for peer in before},
+        'fallback': {peer['slot']: peer for peer in during},
+        'end': {peer['slot']: peer for peer in after},
+    }
+    for mapping in phase_maps.values():
+        require(set(mapping) == set(owners)
+                and all(mapping[slot].get('uuid') == owners[slot]['uuid'] for slot in owners),
+                'changed suspended room roster')
+        for slot, peer in mapping.items():
+            inputs = peer.get('inputs')
+            tail = owners[slot]['inputs']
+            confirmed = peer.get('confirmed')
+            require(isinstance(inputs, list) and len(inputs) <= MAX_OBSERVED_FRAMES
+                    and inputs == tail[:len(inputs)] and type(confirmed) is int and -1 <= confirmed < len(inputs),
+                    'suspended mesh stage history does not cover its frontier')
+    for earlier, later in (('start', 'fallback'), ('fallback', 'end')):
+        require(all(len(phase_maps[earlier][slot]['inputs']) <= len(phase_maps[later][slot]['inputs']) for slot in owners),
+                'suspended mesh stage history does not cover its frontier')
     cut = _validate_gap(result['suspension'], before, during)
     _validate_wait(result, before)
     comparisons = 0
@@ -145,8 +178,10 @@ def validate_suspended_mesh(result, *, silent):
                 and len(set(originals.values())) == 3, 'missing original unreliable channel inventory')
         regained = {owners[slot]['uuid'] for slot in affected}
         previous = -1
-        stages = ((start, set(), set(), -1), (fallback, muted if index == 0 else affected, affected, cut), (end, muted, muted, promotion_frame))
-        for phase, required_relay, carriers, fence in stages:
+        stages = ((start, set(), set(), -1, 'start'),
+                  (fallback, muted if index == 0 else affected, affected, cut, 'fallback'),
+                  (end, muted, muted, promotion_frame, 'end'))
+        for phase, required_relay, carriers, fence, phase_name in stages:
             route = phase['mesh_observation']
             routes = set(route['relay_peers'])
             seen = set(route['relay_peers_seen'])
@@ -155,8 +190,8 @@ def validate_suspended_mesh(result, *, silent):
                     and all(phase[key] and phase[key] == start[key] for key in ('room', 'room_id', 'uuid', 'session_id', 'game_lifetime', 'epoch_us'))
                     and phase['slot'] == end['slot'] and route['route'] == 'mesh' and route['generation']
                     and all(route[key] == start['mesh_observation'][key] for key in ('generation', 'revision'))
-                    and phase['mesh_setup'] == {'game_slots': 4, 'configured_poll_packets': 256, 'socket_poll_packets': 256}
-                    and phase['inputs'] == end['inputs'][:len(phase['inputs'])], 'suspended mesh changed matchup or original inputs')
+                    and phase['mesh_setup'] == {'game_slots': 4, 'configured_poll_packets': 256, 'socket_poll_packets': 256},
+                    'suspended mesh changed matchup or original inputs')
             allowed = regained if phase is not start else set()
             require(links <= routes <= seen <= allowed and (phase is fallback or routes == links),
                     'suspended mesh used relay on an unaffected link or restored the wrong link')
@@ -166,16 +201,29 @@ def validate_suspended_mesh(result, *, silent):
             confirmed = phase['confirmed']
             require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
                     'suspended mesh lost bounded confirmation')
+            require(isinstance(phase.get('inputs'), list) and len(phase['inputs']) > confirmed
+                    and phase['inputs'] == end['inputs'][:len(phase['inputs'])],
+                    'suspended mesh changed matchup or original inputs')
             require(phase['direct_channels'] == originals, 'suspended mesh replaced an original physical channel')
             if phase is not start:
                 sample = phase['suspension_sample']
                 require(set(sample['original_open_slots']) == remotes and type(sample['prediction_peak']) is int and 0 <= sample['prediction_peak'] <= 9,
                         'original channel closed or prediction exceeded the configured window')
-            snapshots = {int(frame): value for frame, value in phase['snapshots'].items()}
+            snapshots = validate_observed_snapshots(
+                phase, canonical,
+                omitted='suspended mesh omitted canonical checkpoints',
+                diverged='suspended mesh canonical snapshots differ from submitted inputs',
+            )
+            phase_map = phase_maps[phase_name]
+            phase_histories = {slot: peer['inputs'] for slot, peer in phase_map.items()}
+            phase_roster = {peer['uuid'].replace('-', ''): peer for peer in phase_map.values()}
             for slot in remotes - carriers:
                 direct = phase['direct'].get(str(slot))
                 require(direct, 'missing original direct input')
-                first, count = validate_held_input(direct, owners[slot], owners[slot], minimum_inputs=24, players=4)
+                first, count = validate_held_input(
+                    direct, phase_map[slot], phase_map[slot], minimum_inputs=1, players=4,
+                    max_frames=MAX_OBSERVED_FRAMES, peer_histories=phase_histories, receiver=phase['slot'],
+                )
                 require(phase is start or _covers_snapshot(first, count, snapshots, fence),
                         'original direct channel carried no input in a post-fence canonical snapshot')
             require(set(phase['relay']) <= {uuid.replace('-', '') for uuid in allowed},
@@ -184,11 +232,16 @@ def validate_suspended_mesh(result, *, silent):
                 donor = owners[slot]['uuid'].replace('-', '')
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
-                source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
+                source, _, _, _, first, count = relay_input_carrier(
+                    carrier, phase, phase_roster, 4,
+                    max_frames=MAX_OBSERVED_FRAMES, minimum_inputs=1,
+                    peer_histories=phase_histories, receiver=phase['slot'],
+                )
                 require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= 4)
-                    and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
+            available = stage_retained_checkpoints(previous, fence, confirmed, phase['snapshot_ceiling'])
+            require((phase is start or bool(available))
+                    and sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= min(4, len(available)),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
             previous = confirmed

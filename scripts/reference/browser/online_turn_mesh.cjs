@@ -1,5 +1,11 @@
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
+// Mirror online_bridge.gd snapshot retention: dense below 256, then every 16 frames.
+function repairCheckpoint(frame) {
+  const next = Math.max(frame + 1, 0);
+  return next < 256 ? next : Math.ceil(next / 16) * 16;
+}
+
 function instrumentTurnMesh(configuration, mode, decodeRelayDelivery) {
   const resources = window.fortressResources;
   const probe = { peers: new Map(), latest: {}, watchDisabled: mode === 'watch-disabled', repair: null, released: null };
@@ -115,6 +121,25 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
     return { ...window.fortressOnline, direct: probe.latest, direct_repair: probe.directRepair, relay_repair: probe.repairRelay,
       browser_peers: probe.states(), sockets: probe.socketStates(), terminal_browser: probe.failure };
   }));
+  const refreshInputs = async samples => {
+    const histories = await all((page, index) => {
+      const sample = samples[index];
+      if (sample.state !== 'playing') return null;
+      return page.evaluate(function turnPhaseInputs(expected) {
+        const state = window.fortressOnline;
+        if (!state || state.state !== 'playing' || state.room !== expected.room || state.room_id !== expected.room_id
+            || state.game_lifetime !== expected.game_lifetime || state.session_id !== expected.session_id) return null;
+        return state.inputs;
+      }, { room: sample.room, room_id: sample.room_id, game_lifetime: sample.game_lifetime, session_id: sample.session_id });
+    });
+    for (const [index, sample] of samples.entries()) {
+      const inputs = histories[index];
+      if (inputs === null) continue;
+      if (!Array.isArray(inputs) || !Number.isInteger(sample.confirmed) || inputs.length <= sample.confirmed)
+        throw new Error('TURN input history did not cover the phase sample');
+      sample.inputs = inputs;
+    }
+  };
   const options = index => ({ endpoint: socketEndpoint, name: 'Player ' + (index + 1), seats: pages.length });
   await all(page => wait(page, () => window.fortressOnline?.state === 'offline' && window.fortressOnline.received_frames?.length === 0));
   await command(pages[0], 'create', options(0));
@@ -131,6 +156,7 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
   await all(page => wait(page, () => window.fortressOnline.state === 'playing' && window.fortressOnline.confirmed >= 8
     && Object.keys(window.fortressTurnMesh.latest).length === 3, 30000));
   const before = await observe();
+  await refreshInputs(before);
   // Choose a direction with room to predict before the fixture's bounded history fills.
   const prepareDeadline = performance.now() + 10000;
   while (true) {
@@ -210,11 +236,17 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
   const advanced = mode !== 'watch-disabled';
   if (advanced) {
     const frontier = Math.max(...frontiers, pending.predicted) + 12;
-    await all(page => wait(page, frame => window.fortressOnline.confirmed >= frame || window.fortressOnline.state === 'failed', 10000, frontier));
+    const checkpoint = repairCheckpoint(pending.frame);
+    await all(page => wait(page, target => {
+      const state = window.fortressOnline;
+      return state.state === 'failed' || (state.confirmed >= target.frontier && state.frame >= target.frontier
+        && state.snapshot_ceiling >= target.checkpoint);
+    }, 30000, { frontier, checkpoint }));
   } else {
     await wait(pages[0], () => window.fortressOnline.state === 'failed' || window.fortressOnline.confirmed >= window.fortressTurnMesh.repair.frame, 10000);
   }
   const after = await observe();
+  await refreshInputs(after);
   await all(page => command(page, 'leave'));
   await all(page => wait(page, () => window.fortressOnline.state === 'offline'
     && window.fortressResources.websockets.every(socket => socket.readyState === WebSocket.CLOSED)

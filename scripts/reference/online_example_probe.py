@@ -31,7 +31,58 @@ MESH_SUSPENSION_ROLES = ('suspended', 'suspended-silent')
 WIDE_MIXED_SUSPENSION_CASES = ((4, 'healthy'), *((4, role) for role in MESH_SUSPENSION_ROLES))
 WIDE_MIXED_CASES = (*((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES), *WIDE_MIXED_SUSPENSION_CASES[1:])
 WIDE_MESH_QUEUE_FIELDS = ('relay_received', 'relay_pending', 'direct_pending', 'coordinator_pending')
+# Mirrors online_bridge.gd: wide rooms can keep playing on relay while
+# replacement signaling retries beyond the dense 256-frame snapshot window.
+MAX_OBSERVED_FRAMES = 8192
+DENSE_SNAPSHOT_FRAMES = 256
+SPARSE_SNAPSHOT_INTERVAL = 16
+SNAPSHOT_KEY_RE = re.compile(r'0|[1-9][0-9]*')
 WIDE_MESH_TEARDOWN_FIELDS = ('channels', 'channels_closed', 'connections', 'connections_closed', 'ice_closed', 'websockets', 'websockets_closed')
+
+
+def snapshot_retained(frame):
+    """Whether the observer saves a canonical boundary once it is confirmed."""
+    return 0 <= frame < MAX_OBSERVED_FRAMES and (
+        frame < DENSE_SNAPSHOT_FRAMES or frame % SPARSE_SNAPSHOT_INTERVAL == 0
+    )
+
+
+def validate_observed_snapshots(stage, expected, *, omitted, diverged):
+    """Require every producer-retained dense and sparse canonical checkpoint below the frontier."""
+    snapshots = stage.get('snapshots')
+    if not isinstance(snapshots, dict):
+        raise ValueError(diverged)
+    parsed = {}
+    for frame, value in snapshots.items():
+        if (not isinstance(frame, str) or not SNAPSHOT_KEY_RE.fullmatch(frame)
+                or not isinstance(value, str) or not re.fullmatch('[0-9a-f]+', value)):
+            raise ValueError(diverged)
+        parsed[int(frame)] = value
+    confirmed = stage.get('confirmed')
+    frame = stage.get('frame')
+    pending = stage.get('pending_rollback_frame')
+    ceiling = stage.get('snapshot_ceiling')
+    if (type(confirmed) is not int or type(frame) is not int or type(ceiling) is not int
+            or type(pending) is not int or pending < -1):
+        raise ValueError(diverged)
+    expected_ceiling = min(frame - 1, confirmed - 1)
+    if pending != -1:
+        expected_ceiling = min(expected_ceiling, pending)
+    if ceiling != max(expected_ceiling, -1):
+        raise ValueError(diverged)
+    if confirmed <= 0 or (stage.get('state') == 'failed' and ceiling == -1):
+        required = set()
+    elif not 0 <= ceiling < confirmed:
+        raise ValueError(diverged)
+    else:
+        required = {frame for frame in range(ceiling + 1) if snapshot_retained(frame)}
+    if not required <= parsed.keys():
+        raise ValueError(omitted)
+    if parsed.keys() - required:
+        raise ValueError(diverged)
+    if any(frame not in expected or expected[frame] != value for frame, value in parsed.items()):
+        raise ValueError(diverged)
+    return parsed
 
 
 class StepTimings:
@@ -321,7 +372,8 @@ def validate_socket_loss(record):
     validate_resources(loss.get('resources'), 2)
 
 
-def validate_held_input(payload, before, peer, minimum_inputs=100, players=2):
+def validate_held_input(payload, before, peer, minimum_inputs=100, players=2, max_frames=DENSE_SNAPSHOT_FRAMES,
+                        frame_limit=None, peer_histories=None, receiver=None):
     raw = bytes.fromhex(payload)
     status_end = 57 + 7 * players
     inputs_start = status_end + 4
@@ -332,20 +384,33 @@ def validate_held_input(payload, before, peer, minimum_inputs=100, players=2):
         raise ValueError('online example delayed original input header invalid')
     start, ack, count = struct.unpack('<iiH', raw[44:54])
     histories = before.get('inputs')
-    if (not isinstance(histories, list) or not minimum_inputs <= len(histories) <= 256
+    limit = max_frames if frame_limit is None else min(max_frames, frame_limit)
+    if peer_histories is not None:
+        if (not isinstance(peer_histories, dict) or set(peer_histories) != set(range(players))
+                or any(not isinstance(rows, list) or len(rows) > max_frames for rows in peer_histories.values())
+                or receiver not in peer_histories):
+            raise ValueError('online example delayed history inventory invalid')
+        ack_limit = min(limit, len(peer_histories[receiver]))
+    else:
+        ack_limit = limit
+    if (not isinstance(histories, list) or not minimum_inputs <= len(histories) <= max_frames
             or any(type(value) is not int or not 0 <= value <= 15 for value in histories)
-            or not 0 <= start < len(histories) or not 1 <= count <= len(histories) - start or not -1 <= ack <= 255
+            or not 0 <= start < len(histories) or not 1 <= count <= len(histories) - start
+            or not -1 <= ack < ack_limit
             or len(raw) != inputs_start + count or int.from_bytes(raw[status_end:inputs_start], 'little') != count
             or raw[inputs_start:] != bytes(histories[start:start + count])):
         raise ValueError('online example delayed packet differs from original submitted inputs')
-    for offset in range(57, status_end, 7):
+    for slot in range(players):
+        offset = 57 + 7 * slot
         status, received, flags = struct.unpack('<BiH', raw[offset:offset + 7])
-        if status != 0 or not -1 <= received <= 255 or flags != 0:
+        slot_limit = min(limit, len(peer_histories[slot])) if peer_histories is not None else limit
+        if status != 0 or not -1 <= received < slot_limit or flags != 0:
             raise ValueError('online example delayed input status invalid')
     return start, count
 
 
-def relay_input_carrier(carrier, peer, roster, count):
+def relay_input_carrier(carrier, peer, roster, count, max_frames=DENSE_SNAPSHOT_FRAMES, frame_limit=None,
+                        minimum_inputs=24, peer_histories=None, receiver=None):
     raw = bytes.fromhex(carrier)
     if raw[:1] != b'\x01':
         raise ValueError('pinned relay room did not use addressed delivery')
@@ -355,7 +420,10 @@ def relay_input_carrier(carrier, peer, roster, count):
     if (sender not in roster or sender == recipient or envelope[:106] != expected_header or int.from_bytes(
             bytes.fromhex(envelope[106:114]), 'little') != len(envelope[114:]) // 2):
         raise ValueError('relay envelope does not match the original sender, recipient and match')
-    start, size = validate_held_input(envelope[114:], roster[sender], roster[sender], minimum_inputs=24, players=count)
+    start, size = validate_held_input(
+        envelope[114:], roster[sender], roster[sender], minimum_inputs=minimum_inputs, players=count,
+        max_frames=max_frames, frame_limit=frame_limit, peer_histories=peer_histories, receiver=receiver,
+    )
     return sender, envelope, epoch, str(seq), start, size
 
 
@@ -1200,7 +1268,26 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                 raise ValueError('wide mesh peers have a malformed room identity')
             if len(set(values)) != 1:
                 raise ValueError('wide mesh peers disagree on the original room')
-    histories = [slots[slot]['inputs'] for slot in range(count)]
+    histories = [slots[slot].get('inputs') for slot in range(count)]
+    if any(not isinstance(rows, list) or not 1 <= len(rows) <= MAX_OBSERVED_FRAMES
+           or any(type(value) is not int or not 0 <= value <= 15 for value in rows) for rows in histories):
+        raise ValueError('wide mesh input history is invalid')
+    stage_peers = {}
+    for phase in phases:
+        mapping = {peer.get('slot'): peer for peer in result[phase]}
+        if set(mapping) != set(slots) or any(mapping[slot].get('uuid') != slots[slot]['uuid'] for slot in slots):
+            raise ValueError('wide mesh stage roster differs')
+        for slot, peer in mapping.items():
+            inputs = peer.get('inputs')
+            tail = slots[slot]['inputs']
+            confirmed = peer.get('confirmed')
+            if (not isinstance(inputs, list) or len(inputs) > MAX_OBSERVED_FRAMES or inputs != tail[:len(inputs)]
+                    or type(confirmed) is not int or not -1 <= confirmed < len(inputs)):
+                raise ValueError('wide mesh stage history does not cover its frontier')
+        stage_peers[phase] = mapping
+    for earlier, later in zip(phases, phases[1:]):
+        if any(len(stage_peers[earlier][slot]['inputs']) > len(stage_peers[later][slot]['inputs']) for slot in slots):
+            raise ValueError('wide mesh stage history does not cover its frontier')
     common = min(map(len, histories))
     expected = expected_states(histories, common)
     comparisons = 0
@@ -1266,8 +1353,14 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
             observed = {int(sender): wire for sender, wire in stage['direct'].items()}
             if not peers <= observed.keys():
                 raise ValueError('wide mesh is missing a direct input from a healthy link')
+            stage_map = stage_peers[phase]
+            stage_histories = {sender_slot: stage_peer['inputs'] for sender_slot, stage_peer in stage_map.items()}
             for sender in peers:
-                first, length = validate_held_input(observed[sender], slots[sender], slots[sender], minimum_inputs=24, players=count)
+                sender_peer = stage_map[sender]
+                first, length = validate_held_input(
+                    observed[sender], sender_peer, sender_peer, minimum_inputs=1, players=count,
+                    max_frames=MAX_OBSERVED_FRAMES, peer_histories=stage_histories, receiver=slot,
+                )
                 if previous is not None and first + length <= previous['confirmed'] + 1:
                     raise ValueError('wide mesh direct link carried only old inputs')
                 if direct_fence is not None and first + length <= direct_fence + 1:
@@ -1300,7 +1393,13 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                         or missing < INPUT_DELAY
                         or missing != fallback['missing_frame'] or target['inputs'][missing] == target['inputs'][missing - 1]):
                     raise ValueError('wide mesh did not repair the held input')
-                held_first, held_length = validate_held_input(correction['wire'], target, target, minimum_inputs=24, players=count)
+                before_map = stage_peers['before']
+                before_peer = before_map[target['slot']]
+                before_histories = {sender_slot: peer['inputs'] for sender_slot, peer in before_map.items()}
+                held_first, held_length = validate_held_input(
+                    correction['wire'], before_peer, before_peer, minimum_inputs=1, players=count,
+                    max_frames=MAX_OBSERVED_FRAMES, peer_histories=before_histories, receiver=start['slot'],
+                )
                 if not held_first <= missing < held_first + held_length:
                     raise ValueError('wide mesh held packet does not contain the missing frame')
                 if (silent or count == 2 or role) and any(peer['snapshots'].get(str(missing + 1)) != expected[missing + 1] for peer in during):
@@ -1313,7 +1412,13 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
             header = '4653523101' + start['session_id'] + from_id + start['uuid'].replace('-', '')
             if sender != from_id or envelope[:106] != header:
                 raise ValueError('wide mesh relay input belongs to a different endpoint')
-            first, length = validate_held_input(envelope[114:], target, target, minimum_inputs=24, players=count)
+            during_map = stage_peers['during']
+            during_peer = during_map[target['slot']]
+            during_histories = {sender_slot: peer['inputs'] for sender_slot, peer in during_map.items()}
+            first, length = validate_held_input(
+                envelope[114:], during_peer, during_peer, minimum_inputs=1, players=count,
+                max_frames=MAX_OBSERVED_FRAMES, peer_histories=during_histories, receiver=start['slot'],
+            )
             if first + length <= start['confirmed'] + 1:
                 raise ValueError('wide mesh relay carried only old inputs')
             if (silent or count == 2 or role) and index == receiver:
@@ -1324,7 +1429,10 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                 repair_sender, repair_envelope, _, _ = decode_relay_carrier(repair_wire)
                 if repair_sender != from_id or repair_envelope[:106] != header:
                     raise ValueError('mesh correction relay came from a different endpoint')
-                repair_first, repair_length = validate_held_input(repair_envelope[114:], target, target, minimum_inputs=24, players=count)
+                repair_first, repair_length = validate_held_input(
+                    repair_envelope[114:], during_peer, during_peer, minimum_inputs=1, players=count,
+                    max_frames=MAX_OBSERVED_FRAMES, peer_histories=during_histories, receiver=start['slot'],
+                )
                 if not repair_first <= missing < repair_first + repair_length:
                     raise ValueError('mesh relay packet omits the predicted input')
                 if count == 2 or role:
@@ -1349,15 +1457,12 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                             raise ValueError('mesh repair carrier does not match the accepted original input')
                     elif (arrival['order'], load['order']) != (1, 2):
                         raise ValueError('mesh repair carrier did not precede its load on the closed channel')
-        previous = -1
         for stage in stages:
-            snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
-            required = 0 if stage is start else 4
-            if (sum(previous < frame < stage['confirmed'] for frame in snapshots) < required
-                    or any(frame >= stage['confirmed'] or expected.get(frame) != value for frame, value in snapshots.items())):
-                raise ValueError('wide mesh canonical state diverged from original inputs')
-            comparisons += len(snapshots)
-            previous = stage['confirmed']
+            comparisons += len(validate_observed_snapshots(
+                stage, expected,
+                omitted='wide mesh omitted canonical checkpoints',
+                diverged='wide mesh canonical state diverged from original inputs',
+            ))
         if (not isinstance(closed, dict)
                 or any(type(closed.get(field)) is not int or closed[field] < 0 for field in WIDE_MESH_TEARDOWN_FIELDS)):
             raise ValueError('wide mesh teardown fields are malformed')
