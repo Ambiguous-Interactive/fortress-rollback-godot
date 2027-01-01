@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import subprocess
+import time
 
 from signalfish_live_probe import wait_ready
 
@@ -32,13 +33,26 @@ def stun_address():
 
 def verify_stun_binding(address, port):
     request = struct.pack('!HHI', 1, 0, STUN_COOKIE) + os.urandom(12)
+    deadline = time.monotonic() + 2
+    last_error = None
     try:
         with socket.socket(type=socket.SOCK_DGRAM) as probe:
-            probe.settimeout(2)
             probe.connect((address, port))
             local_address, local_port_number = probe.getsockname()
-            probe.send(request)
-            response = probe.recv(2048)
+            response = None
+            while response is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                probe.settimeout(min(0.05, remaining))
+                try:
+                    probe.send(request)
+                    response = probe.recv(2048)
+                except OSError as error:
+                    last_error = error
+                    time.sleep(0.01)
+            if response is None:
+                raise ValueError('local listener did not answer a STUN Binding request') from last_error
     except OSError as error:
         raise ValueError('local listener did not answer a STUN Binding request') from error
     if (len(response) <= 20 or response[:2] != b'\x01\x01' or response[4:20] != request[4:]
