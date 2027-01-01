@@ -1063,6 +1063,15 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             peer['snapshot_ceiling'] = 200
             peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) <= 200}
         self.assertEqual(validate_wide_mesh(pending_ceiling, 4, role='healthy'), 812)
+        withheld_state = copy.deepcopy(long)
+        for peer in withheld_state['after']:
+            peer['snapshot_ceiling'] = 200
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(withheld_state, 4, role='healthy')
+        above_ceiling = copy.deepcopy(pending_ceiling)
+        above_ceiling['after'][0]['snapshots']['208'] = long['after'][0]['snapshots']['208']
+        with self.assertRaisesRegex(ValueError, 'canonical state diverged'):
+            validate_wide_mesh(above_ceiling, 4, role='healthy')
         bad_ceiling = copy.deepcopy(long)
         bad_ceiling['after'][0]['snapshot_ceiling'] = -1
         with self.assertRaisesRegex(ValueError, 'canonical state diverged'):

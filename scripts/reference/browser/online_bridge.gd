@@ -594,6 +594,7 @@ func _process(_delta: float) -> void:
 		var core: Session = lobby.game_match.peer._core
 		snapshots.merge(confirmed_snapshots(core, observed.saves), true)
 		observed_ceiling = snapshot_ceiling(core)
+	var published_snapshots: Dictionary = snapshots_through(snapshots, observed_ceiling)
 	_capture_inputs(lobby)
 	var result: Dictionary = {
 		"state": lobby.state,
@@ -610,7 +611,7 @@ func _process(_delta: float) -> void:
 		"confirmed": confirmed,
 		"failure": lobby.game_match.failure,
 		"inputs": inputs,
-		"snapshots": snapshots,
+		"snapshots": published_snapshots,
 		"snapshot_ceiling": observed_ceiling,
 		"terminal_reason": lobby.game_match.peer.status().reason,
 		"failure_diagnostic": lobby.game_match.peer.diagnostics() if lobby.state == "failed" else { },
@@ -719,6 +720,19 @@ static func snapshot_ceiling(core: Session) -> int:
 	if status.pending_rollback_frame != -1:
 		ceiling = mini(ceiling, status.pending_rollback_frame)
 	return maxi(ceiling, -1)
+
+
+static func snapshots_through(snapshots: Dictionary, ceiling: int) -> Dictionary:
+	if ceiling < 0:
+		return { }
+	for frame: String in snapshots:
+		if int(frame) > ceiling:
+			var result: Dictionary = { }
+			for kept: String in snapshots:
+				if int(kept) <= ceiling:
+					result[kept] = snapshots[kept]
+			return result
+	return snapshots
 
 
 static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:

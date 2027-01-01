@@ -266,6 +266,8 @@ func _wide_capture(context: RefCounted) -> void:
 	context.equal(bridge.observed.saves.has(257), false, "non-checkpoint frame beyond the dense window is omitted")
 	context.equal(Bridge.confirmed_snapshots(core, bridge.observed.saves).has("256"), true, "long canonical checkpoint is published")
 	context.equal(Bridge.snapshot_ceiling(core) >= 256, true, "long canonical publication reports its effective ceiling")
+	context.equal(Bridge.snapshots_through({ "0": "aa", "200": "bb", "208": "cc" }, 200), { "0": "aa", "200": "bb" }, "publication drops checkpoints above the effective ceiling")
+	context.equal(Bridge.snapshots_through({ "0": "aa", "200": "bb" }, -1), { }, "publication hides checkpoints while no horizon is safe")
 	lobby.game_match.detach()
 	bridge.free()
 

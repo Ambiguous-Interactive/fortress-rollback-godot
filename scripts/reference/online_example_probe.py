@@ -70,10 +70,9 @@ def validate_observed_snapshots(stage, expected, *, omitted, diverged):
         if type(ceiling) is not int or not 0 <= ceiling < confirmed:
             raise ValueError(diverged)
         required = {frame for frame in range(ceiling + 1) if snapshot_retained(frame)}
-    allowed = {frame for frame in range(max(confirmed, 0)) if snapshot_retained(frame)}
     if not required <= parsed.keys():
         raise ValueError(omitted)
-    if parsed.keys() - allowed:
+    if parsed.keys() - required:
         raise ValueError(diverged)
     if any(frame not in expected or expected[frame] != value for frame, value in parsed.items()):
         raise ValueError(diverged)
