@@ -661,10 +661,23 @@ func _on_mesh_departure() -> void:
 
 
 func _on_mesh_promotion_result(result: Variant) -> void:
-	if _closing or state != "playing" or not _promotion_pending or not result is RefCounted:
+	if _closing or state != "playing" or not _promotion_pending or not result is RefCounted or not _valid_promotion_result(result):
 		return
 	_promotion_pending = false
 	mesh_promotion_result.emit(result)
+
+
+func _valid_promotion_result(result: RefCounted) -> bool:
+	var kind: Variant = result.get("result_type")
+	var data: Variant = result.get("data")
+	if not kind is String or not data is Dictionary:
+		return false
+	if kind == "SessionPromoted":
+		var generation: Variant = data.get("generation")
+		return generation is String and not generation.is_empty()
+	if kind == "OperationFailed":
+		return data.get("reason") is String
+	return false
 
 
 func _fail(reason: String) -> void:

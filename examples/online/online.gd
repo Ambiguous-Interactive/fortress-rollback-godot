@@ -7,6 +7,7 @@ const DiagnosticTrace = preload("res://addons/fortress_rollback/core/diagnostic_
 const REPLAY_FILENAME: String = "fortress-online.frrp"
 const REPLAY_WARNING_FRAMES: int = 300
 const PROMOTION_REASON_LIMIT: int = 256
+const PROMOTION_ELLIPSIS: String = "..."
 const GDSCRIPT_RELAY: int = 3
 const COLORS: Array[Color] = [Color.CORAL, Color.CORNFLOWER_BLUE, Color.GOLD, Color.MEDIUM_SEA_GREEN]
 var controller: Lobby = Lobby.new()
@@ -175,17 +176,42 @@ static func _promotion_reason_text(value: Variant) -> String:
 	if not value is String:
 		return ""
 	var text: String = value
-	var bounded: String = text.left(PROMOTION_REASON_LIMIT)
 	var result: String = ""
-	for index: int in bounded.length():
-		var code: int = bounded.unicode_at(index)
-		if code < 32 or (code >= 127 and code <= 159) or code in [0x2028, 0x2029]:
-			result += "\\u%04x" % code
-		else:
-			result += bounded[index]
-	if text.length() > PROMOTION_REASON_LIMIT:
-		result += "..."
+	var index: int = 0
+	while index < text.length():
+		var code: int = text.unicode_at(index)
+		var token: String = ("\\u%04x" % code) if _unsafe_display_code(code) else text[index]
+		if result.length() + token.length() > PROMOTION_REASON_LIMIT:
+			break
+		result += token
+		index += 1
+	if index < text.length():
+		if result.length() + PROMOTION_ELLIPSIS.length() > PROMOTION_REASON_LIMIT:
+			result = result.left(PROMOTION_REASON_LIMIT - PROMOTION_ELLIPSIS.length())
+		result += PROMOTION_ELLIPSIS
 	return result
+
+
+static func _unsafe_display_code(code: int) -> bool:
+	if code <= 0x1F or (code >= 0x7F and code <= 0x9F):
+		return true
+	if code in [0xAD, 0x061C, 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x180E, 0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB, 0x110BD, 0x110CD, 0xE0001]:
+		return true
+	if code >= 0x0600 and code <= 0x0605:
+		return true
+	if code >= 0x200B and code <= 0x200F:
+		return true
+	if code >= 0x2028 and code <= 0x202E:
+		return true
+	if code >= 0x2060 and code <= 0x206F:
+		return true
+	if code >= 0x13430 and code <= 0x1343F:
+		return true
+	if code >= 0x1BCA0 and code <= 0x1BCA3:
+		return true
+	if code >= 0x1D173 and code <= 0x1D17A:
+		return true
+	return code >= 0xE0020 and code <= 0xE007F
 
 
 func _release_gameplay_focus() -> void:

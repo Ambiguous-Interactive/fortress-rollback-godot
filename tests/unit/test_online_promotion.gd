@@ -135,8 +135,13 @@ func _promotion_contract(context: RefCounted) -> void:
 	context.equal(lobby.promote_to_mesh(), ERR_BUSY, "second request while pending is busy")
 	context.equal(client.promotion_calls, 1, "busy request never reaches the SDK")
 	lobby._callbacks.on_mesh_promotion_result(null)
-	context.equal(lobby.can_promote_to_mesh(), false, "malformed result cannot clear the pending fence")
-	context.equal(decisions.is_empty(), true, "malformed result is not forwarded")
+	lobby._callbacks.on_mesh_promotion_result(RefCounted.new())
+	lobby._callbacks.on_mesh_promotion_result(Decision.new("Other", { }))
+	lobby._callbacks.on_mesh_promotion_result(Decision.new("SessionPromoted", { }))
+	lobby._callbacks.on_mesh_promotion_result(Decision.new("SessionPromoted", { "generation": "" }))
+	lobby._callbacks.on_mesh_promotion_result(Decision.new("OperationFailed", { "reason": 5 }))
+	context.equal(lobby.can_promote_to_mesh(), false, "malformed results cannot clear the pending fence")
+	context.equal(decisions.is_empty(), true, "malformed results are not forwarded")
 	client.mesh_promotion_result.emit(accepted)
 	context.equal(decisions, [accepted], "server decision forwards through the lobby signal")
 	context.equal(lobby.can_promote_to_mesh(), true, "completed decision restores eligibility while relay remains")
@@ -190,6 +195,7 @@ func _stale_result_fence(context: RefCounted) -> void:
 	var lobby: Lobby = fixture.lobby
 	var old_callbacks: RefCounted = lobby._callbacks
 	var old_decision: Decision = Decision.new("OperationFailed", { "reason": "old room" })
+	context.equal(lobby.promote_to_mesh(), OK, "old room starts a pending request")
 	lobby.disconnect_room()
 	old_callbacks.on_mesh_promotion_result(old_decision)
 	var client: Client = Client.new()
@@ -242,14 +248,17 @@ func _scene_control(context: RefCounted) -> void:
 	context.equal(status.text.contains("continues on relay"), true, "status explains the relay fallback")
 	button.pressed.emit()
 	context.equal(client.promotion_calls, 3, "third eligible press requests a decision")
-	var controls: String = "\u0001\u000a\u000d\u007f\u0085\u2028\u2029"
+	var controls: String = "\u0001\u000a\u000d\u007f\u0085\u061c\u200e\u200f\u2028\u2029\u202e\u2066\u2069\ufeff"
 	var before_lines: int = status.text.count("\n")
 	client.mesh_promotion_result.emit(Decision.new("OperationFailed", { "reason": controls + "x".repeat(400) }))
 	node.call("_update_status")
-	for code: int in [1, 10, 13, 127, 133, 0x2028, 0x2029]:
+	for code: int in [1, 10, 13, 127, 133, 0x061C, 0x200E, 0x200F, 0x2028, 0x2029, 0x202E, 0x2066, 0x2069, 0xFEFF]:
 		context.equal(status.text.contains("\\u%04x" % code), true, "control U+%04X is escaped in the status label" % code)
 	context.equal(status.text.count("\n"), before_lines, "escaped reason adds no status lines")
-	context.equal(SceneScript._promotion_reason_text("x".repeat(300)), "x".repeat(256) + "...", "reason text is bounded")
+	context.equal(SceneScript._promotion_reason_text("x".repeat(300)), "x".repeat(253) + "...", "reason text is bounded to 256 displayed characters")
+	context.equal(SceneScript._promotion_reason_text(String.chr(1).repeat(300)), "\\u0001".repeat(42) + "...", "escaped reason expansion stays within the bound")
+	context.equal(SceneScript._promotion_reason_text("x".repeat(256)), "x".repeat(256), "exact bound keeps every character")
+	context.equal(SceneScript._promotion_reason_text("x".repeat(257)), "x".repeat(253) + "...", "one over the bound truncates inside it")
 	context.equal(SceneScript._promotion_reason_text(42), "", "non-string reason is omitted")
 	lobby.is_creator = false
 	node.call("_update_status")

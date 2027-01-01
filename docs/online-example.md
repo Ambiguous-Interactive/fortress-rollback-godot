@@ -54,7 +54,9 @@ The relay carries gameplay while the accepted WebRTC plan connects. The same
 match switches each link to direct as it becomes ready. If a seat lacks WebRTC
 support, the server refuses the request and the match continues on relay.
 Rooms opened in **GDScript / relay** mode stay on relay, and a room that is
-already on mesh has nothing to promote.
+already on mesh has nothing to promote. Leaving or replacing the room clears a
+pending request; the pinned SDK keeps its own request pending until the room
+lifetime ends, so the lobby has no separate timeout.
 
 ## Try the native backend
 
