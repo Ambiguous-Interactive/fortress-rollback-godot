@@ -193,14 +193,20 @@ func _stale_result_fence(context: RefCounted) -> void:
 	var old_client: Client = Client.new()
 	var fixture: Dictionary = _fixture(old_client)
 	var lobby: Lobby = fixture.lobby
+	var adapter: PromotionAdapter = fixture.adapter
 	var old_callbacks: RefCounted = lobby._callbacks
 	var old_decision: Decision = Decision.new("OperationFailed", { "reason": "old room" })
 	context.equal(lobby.promote_to_mesh(), OK, "old room starts a pending request")
 	lobby.disconnect_room()
-	old_callbacks.on_mesh_promotion_result(old_decision)
 	var client: Client = Client.new()
-	fixture = _fixture(client)
-	lobby = fixture.lobby
+	lobby.client = client
+	lobby.game_match.adapter = adapter
+	lobby._info = Info.new()
+	lobby._connect_callbacks()
+	lobby.state = "playing"
+	lobby.is_creator = true
+	lobby.backend = "legacy"
+	lobby._requested_route = "mesh"
 	var decisions: Array[RefCounted] = []
 	lobby.mesh_promotion_result.connect(
 		func(result: RefCounted) -> void:
@@ -208,7 +214,7 @@ func _stale_result_fence(context: RefCounted) -> void:
 	)
 	context.equal(lobby.promote_to_mesh(), OK, "fresh room sends its promotion request")
 	old_callbacks.on_mesh_promotion_result(old_decision)
-	context.equal(decisions.is_empty(), true, "old room decision cannot reach the fresh lobby")
+	context.equal(decisions.is_empty(), true, "old room decision cannot reach the reconnected lobby")
 	context.equal(lobby.can_promote_to_mesh(), false, "old room decision cannot clear the fresh pending request")
 	var fresh: Decision = Decision.new("OperationFailed", { "reason": "no webrtc" })
 	client.mesh_promotion_result.emit(fresh)
