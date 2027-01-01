@@ -430,15 +430,17 @@ class ReferenceContracts(unittest.TestCase):
                 native_online_runner.validate_cell({**evidence, 'browser_peers': wrong}, 'mesh-startup', 4, pair)
 
     def test_stun_readiness_requires_a_udp_binding(self):
-        # Value: protects=STUN evidence; fails_when=TCP-only or fake mapped address qualifies; why_new=browser STUN fixture; seam=actual socket
+        # Value: protects=STUN evidence; fails_when=TCP-only, delayed UDP startup or fake mapped address qualifies; why_new=browser STUN fixture; seam=actual socket
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             script = f'#!{sys.executable}\n' + r'''
-import ipaddress, socket, struct, sys
+import ipaddress, socket, struct, sys, time
 port = int(next(arg.split("=")[1] for arg in sys.argv if arg.startswith("--listening-port=")))
 address = ("127.0.0.1", port)
 with socket.create_server(address) as server, socket.socket(type=socket.SOCK_DGRAM) as udp:
     if not sys.argv[0].endswith("tcp-only"):
+        if sys.argv[0].endswith("delayed-udp"):
+            time.sleep(0.5)
         udp.bind(address)
         server.accept()[0].close()
         request, sender = udp.recvfrom(2048)
@@ -453,14 +455,14 @@ with socket.create_server(address) as server, socket.socket(type=socket.SOCK_DGR
         server.accept()[0].close()
 '''
             with patch.object(stun_fixture, 'stun_address', return_value='127.0.0.1'):
-                for name in ('tcp-only', 'empty-mapping', 'wrong-mapping', 'valid-mapping'):
+                for name in ('tcp-only', 'empty-mapping', 'wrong-mapping', 'valid-mapping', 'delayed-udp'):
                     with self.subTest(name=name):
                         tool = root / name
                         tool.write_text(script, encoding='utf-8')
                         tool.chmod(0o700)
-                        if name == 'valid-mapping':
+                        if name in ('valid-mapping', 'delayed-udp'):
                             search = root / 'search'
-                            search.mkdir()
+                            search.mkdir(exist_ok=True)
                             wrong_tool = search / name
                             wrong_tool.write_text('#!/bin/sh\necho WRONG_STUN_EXECUTABLE\nexit 1\n', encoding='utf-8')
                             wrong_tool.chmod(0o700)

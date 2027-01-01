@@ -444,7 +444,8 @@ pins. Nightly runs the Firefox witness and the eight original gameplay and
 negative controls with alternating Chromium–Firefox peers on both pins.
 
 For alternating peers, install Coturn alongside Xvfb and xdotool. The launcher
-starts a verified UDP STUN-only listener on the host's IPv4 interface. Set
+starts a verified UDP STUN-only listener on the host's IPv4 interface and waits
+for a STUN Binding reply, resending while the listener finishes starting. Set
 `FORTRESS_STUN_EXECUTABLE` to use a specific `turnserver` binary or
 `FORTRESS_STUN_ADDRESS` to select a local IPv4 interface. The receipt includes
 the listener binary digest, SignalFish ICE settings, and STUN log digest.
