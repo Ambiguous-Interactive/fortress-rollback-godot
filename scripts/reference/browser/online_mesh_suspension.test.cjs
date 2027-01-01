@@ -22,6 +22,7 @@ function fakePage(index, { reject = false } = {}) {
         calls.arm = argument;
         return undefined;
       }
+      if (run.name === 'duringInputs') return Array.from({ length: 64 }, () => 0);
       return index;
     },
     async waitForFunction(_run, cut, options) {

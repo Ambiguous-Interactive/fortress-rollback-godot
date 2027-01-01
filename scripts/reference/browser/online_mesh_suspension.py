@@ -159,8 +159,6 @@ def validate_suspended_mesh(result, *, silent):
                     'suspended mesh stage history does not cover its frontier')
     cut = _validate_gap(result['suspension'], before, during)
     _validate_wait(result, before)
-    final_histories = {slot: owners[slot]['inputs'] for slot in range(4)}
-    final_roster = {owners[slot]['uuid'].replace('-', ''): owners[slot] for slot in range(4)}
     comparisons = 0
     control_links = {}
     relay_windows = {}
@@ -212,6 +210,7 @@ def validate_suspended_mesh(result, *, silent):
             )
             phase_map = phase_maps[phase_name]
             phase_histories = {slot: peer['inputs'] for slot, peer in phase_map.items()}
+            phase_roster = {peer['uuid'].replace('-', ''): peer for peer in phase_map.values()}
             for slot in remotes - carriers:
                 direct = phase['direct'].get(str(slot))
                 require(direct, 'missing original direct input')
@@ -227,17 +226,12 @@ def validate_suspended_mesh(result, *, silent):
                 donor = owners[slot]['uuid'].replace('-', '')
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
-                relay_histories = {
-                    open_slot: final_histories[open_slot] if open_slot == slot else rows
-                    for open_slot, rows in phase_histories.items()
-                }
                 source, _, _, _, first, count = relay_input_carrier(
-                    carrier, phase, final_roster, 4,
+                    carrier, phase, phase_roster, 4,
                     max_frames=MAX_OBSERVED_FRAMES, minimum_inputs=1,
-                    peer_histories=relay_histories, receiver=phase['slot'],
+                    peer_histories=phase_histories, receiver=phase['slot'],
                 )
-                require(source == donor and first < len(phase_histories[slot])
-                        and _covers_snapshot(first, count, snapshots, fence),
+                require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
             available = stage_retained_checkpoints(previous, fence, confirmed, phase['snapshot_ceiling'])
             require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= min(4, len(available)),

@@ -207,6 +207,26 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations, why });
     throw new Error('suspended mesh did not confirm original gameplay on open channels through relay within ' + measured, { cause: error });
   }
+  // Bind every phase history to the same settled collection point. Each page's
+  // during sample is captured independently; a relay packet received before one
+  // page's sample can carry a sender input that another page had already sent.
+  // Refresh all local histories together after every during sample resolves so
+  // every post-fence packet is covered by a captured phase history.
+  const duringHistories = await all((page, index) => {
+    const sample = during[index];
+    return page.evaluate(function duringInputs(expected) {
+      const state = window.fortressOnline;
+      if (!state || state.state !== 'playing' || state.room !== expected.room || state.room_id !== expected.room_id
+          || state.game_lifetime !== expected.game_lifetime || state.session_id !== expected.session_id) return null;
+      return state.inputs;
+    }, { room: sample.room, room_id: sample.room_id, game_lifetime: sample.game_lifetime, session_id: sample.session_id });
+  });
+  for (const [index, sample] of during.entries()) {
+    const inputs = duringHistories[index];
+    if (!Array.isArray(inputs) || !Number.isInteger(sample.confirmed) || inputs.length <= sample.confirmed)
+      throw new Error('suspended mesh input history did not cover the during sample');
+    sample.inputs = inputs;
+  }
   const duringFrontier = Math.max(...during.map(peer => peer.confirmed));
   let restored;
   try {
