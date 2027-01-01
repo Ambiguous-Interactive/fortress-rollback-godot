@@ -37,13 +37,14 @@ class CleanProjectTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def test_stages_only_runtime_addon_three_examples_and_project(self) -> None:
+    def test_stages_only_runtime_addon_local_examples_and_project(self) -> None:
         project = self.root / "game"
         runtime = snapshot(ROOT)
         report = clean_project.stage_project(project)
         expected = set(runtime) | example_inventory() | {"project.godot"}
         actual = {path.relative_to(project).as_posix() for path in project.rglob("*") if path.is_file()}
         self.assertEqual(actual, expected)
+        self.assertIn("examples/spectator/spectator.tscn", actual)
         self.assertEqual(report["runtime_files"], len(runtime))
         self.assertEqual(report["example_files"], len(example_inventory()))
         self.assertEqual(report["files"], len(expected))

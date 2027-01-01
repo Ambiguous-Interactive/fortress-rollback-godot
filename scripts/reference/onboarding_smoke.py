@@ -32,6 +32,7 @@ const SCENES: Array[String] = [
 	"res://examples/offline/offline.tscn",
 	"res://examples/integration/integration.tscn",
 	"res://examples/peer/peer.tscn",
+	"res://examples/spectator/spectator.tscn",
 ]
 const FRAMES: int = 30
 const SCENE_TICKS: int = 180
@@ -109,6 +110,11 @@ func _started(path: String, node: Node) -> bool:
 			return false
 		var sessions: Variant = match_state.get("sessions")
 		return sessions is Array and sessions.size() == 2 and int(match_state.get("failure")) == 0 and node.get_node_or_null("PeerControls") != null
+	if path == "res://examples/spectator/spectator.tscn":
+		var demo: RefCounted = node.get("demo") as RefCounted
+		if demo == null or demo.get("host") == null or demo.get("viewer") == null:
+			return false
+		return int(node.get("_code")) == Types.Code.OK and node.get_node_or_null("SpectatorControls") != null
 	return false
 
 
@@ -131,6 +137,19 @@ func _advanced(path: String, node: Node) -> bool:
 			return false
 		var games: Variant = match_state.get("games")
 		return games is Array and games.size() == 2 and int(games[0].get("frame")) > 0 and int(games[1].get("frame")) > 0
+	if path == "res://examples/spectator/spectator.tscn":
+		var demo: RefCounted = node.get("demo") as RefCounted
+		if demo == null:
+			return false
+		var host: RefCounted = demo.get("host") as RefCounted
+		var game: RefCounted = demo.get("game") as RefCounted
+		if host == null or game == null:
+			return false
+		var loop: RefCounted = host.get("loop") as RefCounted
+		if loop == null:
+			return false
+		var host_game: RefCounted = loop.get("game") as RefCounted
+		return host_game != null and int(host_game.get("frame")) > 0 and int(game.get("frame")) > 0
 	return false
 """
 

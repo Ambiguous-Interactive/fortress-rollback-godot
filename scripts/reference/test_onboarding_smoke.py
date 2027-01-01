@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import clean_project
 import onboarding_smoke
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +36,9 @@ if "--editor" in args:
         sys.exit(3)
     if not (project / "examples/integration/loop.gd").is_file():
         print("ERROR: integration example missing from clean project")
+        sys.exit(4)
+    if not (project / "examples/spectator/spectator.tscn").is_file():
+        print("ERROR: spectator example missing from clean project")
         sys.exit(4)
     if (project / "tests").exists() or (project / "scripts").exists():
         print("ERROR: development files leaked into clean project")
@@ -67,6 +71,10 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+
+    def test_smoke_covers_every_staged_example(self) -> None:
+        for name in clean_project.EXAMPLES:
+            self.assertIn(f"res://examples/{name}/", onboarding_smoke.SMOKE_SCRIPT)
 
     def test_clean_project_passes_and_records_two_commands(self) -> None:
         receipt = self.root / "receipts" / "onboarding.json"
@@ -107,7 +115,7 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         build_archive(ROOT, archive)
         report = onboarding_smoke.run(ROOT, fake_engine(self.root), archive=archive)
         self.assertTrue(report["passed"])
-        self.assertEqual(report["files"], 132)
+        self.assertEqual(report["files"], 137)
         self.assertEqual(report["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def test_archive_receipt_digest_comes_from_staged_bytes_not_later_replacement(self) -> None:

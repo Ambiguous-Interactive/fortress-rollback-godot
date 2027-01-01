@@ -15,6 +15,17 @@ spectator routing and network handshake remain under [#47](https://github.com/Am
 godot --path . res://examples/spectator/spectator.tscn
 ```
 
+To run the example in a clean project with only the runtime addon and local
+examples:
+
+```sh
+python3 scripts/reference/clean_project.py --project /path/to/new-project
+```
+
+Open `res://examples/spectator/spectator.tscn` in that project. Pass
+`--addon-archive` to stage a built [addon candidate](package.md) from the same
+checkout instead.
+
 The upper board is a playable host with delayed remote input and actual rollback.
 The lower board follows its corrected input history, initially twelve confirmed frames behind.
 Instructions and controls scroll above both boards at their normal text size. Use the vertical scrollbar or mouse wheel for lower controls.

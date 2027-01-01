@@ -61,7 +61,7 @@ Move players with WASD and the arrow keys. Toggle packet loss, reordering or a
 partition to observe prediction stalls and recovery. Delivery runs in process.
 
 Create a clean Godot project containing the runtime addon plus the offline,
-integration and peer examples, then open it in Godot:
+integration, peer and spectator examples, then open it in Godot:
 
 ```sh
 python3 scripts/reference/clean_project.py --project /path/to/new-project

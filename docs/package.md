@@ -51,7 +51,8 @@ python3 scripts/reference/clean_project.py --project /path/to/new-project \
 
 The command refuses a nonempty destination and checks that the archive matches
 the checkout runtime files before writing. It writes only runtime addon files,
-the three local examples and a minimal project.
+the four local examples (offline, integration, peer and spectator) and a
+minimal project.
 
 ## Verify a candidate locally
 

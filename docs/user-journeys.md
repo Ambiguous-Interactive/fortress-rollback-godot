@@ -13,7 +13,7 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 | In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | — |
 | Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
 | Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd` | #45 (release matrix) |
-| Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd` | #47 (live networking excluded) |
+| Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd`, `scripts/reference/clean_project.py`, `make onboarding-smoke` | #47 (live networking excluded) |
 | Diagnostics and desync artifacts | ready | `docs/diagnostic-reproduction.md` | `tests/unit/test_diagnostic_trace.gd`, `tests/unit/test_diagnostic_viewer.gd`, `tests/unit/test_online_diagnostics.gd`, `scripts/reference/diagnostic_json_probe.gd` | — |
 | Native backend | partial | `docs/native-backend-migration.md` | `docs/native-launch-contract.md`, `docs/native-browser-matrix.md`, `scripts/qualify_native_sync.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/ownership_probes.py`, `scripts/reference/test_native_archive.py`, `scripts/reference/test_online_install.py`, `experiments/gdextension/platform_test.py`, `scripts/reference/native_online_probe.py`, `experiments/gdextension/README.md` | #444 |
 
@@ -32,9 +32,9 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 ## Onboarding baseline
 
 The documented clean-project flow copies only runtime addon files plus the
-offline, integration, and peer examples, imports them headlessly, and runs the
-integration loop. It needs no Rust toolchain, tests, scripts, or native
-extension. Run it on either pinned engine:
+offline, integration, peer, and spectator examples, imports them headlessly,
+and runs every example scene plus the integration loop. It needs no Rust
+toolchain, tests, scripts, or native extension. Run it on either pinned engine:
 
 ```sh
 make onboarding-smoke GODOT=/path/to/godot
@@ -53,16 +53,16 @@ creates the same project for a developer. Add `--archive <tar>` to
 built addon archive instead of the source snapshot; the receipt records its
 SHA-256 and refuses an archive that differs from the checkout runtime files.
 
-The archive-backed smoke also passed on both pinned engines on 2026-12-31 with
-`files: 132` (`runtime_files: 107`, `example_files: 23`) and archive SHA-256
-`0524b708e81269afe2131f6ff112d83ef7431c1b38d3f5db7ff49485aca259c8`.
+The archive-backed smoke also passed on both pinned engines on 2027-01-01 with
+`files: 137` (`runtime_files: 107`, `example_files: 28`) and archive SHA-256
+`610ba3b53eaf25b9980f397a74206fd0619d3382412fa17e618915de8295a75f`.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 132 | 4388 ms |
-| Godot 4.7.2 | 2 | 107 | 132 | 2861 ms |
+| Godot 4.3 | 2 | 107 | 137 | 5647 ms |
+| Godot 4.7.2 | 2 | 107 | 137 | 4064 ms |
 
-The durations above were measured on 2026-12-26 in the devcontainer; they are
+The durations above were measured on 2027-01-01 in the devcontainer; they are
 host-specific observations, not a CI threshold.
 
 ## Performance scorecard
