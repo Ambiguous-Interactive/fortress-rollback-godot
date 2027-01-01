@@ -251,7 +251,7 @@ def _sdk_source_tree(sdk, fetch_sdk):
         return
     manifest = fetch.load_manifest()
     source = manifest['sources']['sdk']
-    archive = fetch.fetch(source['archive'], 'sdk.tar.gz', False, cache=fetch.CACHE)
+    archive = fetch.fetch(source['archive'], 'sdk.tar.gz', False, cache=fetch.CACHE, max_bytes=MAX_ARCHIVE_BYTES)
     with tempfile.TemporaryDirectory(prefix='fortress-sdk-') as temporary:
         yield _verified_sdk_root(archive, manifest, Path(temporary))
 

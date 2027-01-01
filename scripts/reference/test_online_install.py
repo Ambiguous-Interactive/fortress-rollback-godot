@@ -237,7 +237,10 @@ class OnlineInstallerTests(unittest.TestCase):
             with mock.patch.object(installer.fetch, 'load_manifest', return_value=manifest), \
                     mock.patch.object(installer.fetch, 'fetch', return_value=archive) as download:
                 installer.main(['--project', str(fresh), '--fetch-sdk'])
-            download.assert_called_once_with(manifest['sources']['sdk']['archive'], 'sdk.tar.gz', False, cache=installer.fetch.CACHE)
+            download.assert_called_once_with(
+                manifest['sources']['sdk']['archive'], 'sdk.tar.gz', False,
+                cache=installer.fetch.CACHE, max_bytes=installer.MAX_ARCHIVE_BYTES,
+            )
             sdk = fresh / 'addons/signal_fish'
             self.assertEqual((sdk / 'LICENSE').read_text(encoding='utf-8'), 'license\n')
             self.assertEqual((sdk / 'signal_fish_client.gd').read_text(encoding='utf-8'), 'client\n')

@@ -60,7 +60,24 @@ def digest(path, algorithm='sha256'):
         return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
-def fetch(pin, name, offline=False, cache=CACHE):
+def _copy_bounded(source, output, max_bytes, name):
+    if max_bytes is None:
+        shutil.copyfileobj(source, output)
+        return
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise ValueError('download byte limit must be a nonnegative integer')
+    remaining = max_bytes + 1
+    while remaining > 0:
+        chunk = source.read(min(65536, remaining))
+        if not chunk:
+            break
+        output.write(chunk)
+        remaining -= len(chunk)
+    if remaining == 0:
+        raise ValueError(f'download exceeds the {max_bytes}-byte limit: {name}')
+
+
+def fetch(pin, name, offline=False, cache=CACHE, max_bytes=None):
     destination = cache / 'downloads' / name
     destination.parent.mkdir(parents=True, exist_ok=True)
     repository_source = ROOT / pin['repository_path'] if 'repository_path' in pin else None
@@ -78,10 +95,10 @@ def fetch(pin, name, offline=False, cache=CACHE):
                     temporary = Path(output.name)
                     if repository_source is not None:
                         with repository_source.open('rb') as source:
-                            shutil.copyfileobj(source, output)
+                            _copy_bounded(source, output, max_bytes, name)
                     else:
                         with urllib.request.urlopen(pin['url'], timeout=60) as response:
-                            shutil.copyfileobj(response, output)
+                            _copy_bounded(response, output, max_bytes, name)
                 verify(temporary, pin)
                 temporary.replace(destination)
                 break

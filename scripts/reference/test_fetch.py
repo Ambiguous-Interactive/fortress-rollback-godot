@@ -105,6 +105,40 @@ class ReferenceContracts(unittest.TestCase):
             self.assertEqual(network.call_count, 4)
             self.assertEqual([call.args[0] for call in paused.call_args_list], [10, 20, 30])
 
+    def test_download_limit_rejects_oversized_stream_before_completion(self):
+        payload = b'x' * 64
+        pin = {'algorithm': 'sha256', 'digest': hashlib.sha256(payload).hexdigest(),
+               'url': 'https://invalid.example/artifact'}
+
+        class TrackingResponse:
+            def __init__(self):
+                self.reads = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, size=-1):
+                self.reads += 1
+                if self.reads > 1:
+                    raise AssertionError('fetch read past the bounded chunk')
+                return b'x' * size
+
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'cache'
+            response = TrackingResponse()
+            with patch('fetch.ROOT', Path(folder)), patch('urllib.request.urlopen', return_value=response) as network:
+                with self.assertRaisesRegex(ValueError, 'exceeds the 16-byte limit'):
+                    fetch(pin, 'artifact', cache=cache, max_bytes=16)
+            self.assertEqual(response.reads, 1)
+            self.assertEqual(network.call_count, 1)
+            self.assertEqual(list((cache / 'downloads').iterdir()), [])
+            with patch('fetch.ROOT', Path(folder)), patch('urllib.request.urlopen', return_value=io.BytesIO(payload)):
+                cached = fetch(pin, 'exact', cache=cache, max_bytes=len(payload))
+            self.assertEqual(cached.read_bytes(), payload)
+
     def test_verified_extraction_retains_mtimes_and_repairs_all_cache_mutations(self):
         # Value: verified warm sources avoid rebuilds; byte, mode, extra/missing and symlink mutations still repair.
         with tempfile.TemporaryDirectory() as folder:
