@@ -51,7 +51,6 @@ var _direct_active: bool = true
 var _packet_limit: int = 0
 var _last_now: int = -1
 var _last_unobserved: bool = false
-var _observed_clear_us: int = -1
 var _resume_carried: Dictionary = { }
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
@@ -289,7 +288,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	if not probes.is_empty() and _direct.enqueue_probe_batch(probes) != Code.OK:
 		probes.clear()
 	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory) if _direct_active else Result.new()
-	var proof_anchor_us: int = _observed_clear_us
 	var primary_sent: int = mini(direct_result.sent, direct_batch.size())
 	for index: int in primary_sent:
 		var uuid: String = _membership.uuid_for_remote_identity(direct_batch[index].to)
@@ -300,9 +298,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			if channel != 0 and channel != watch.get("channel"):
 				_direct_since[uuid] = { "since": now_us, "channel": channel }
 	if _options.probe_silent_channels:
-		_observe_probes(now_us, probes, direct_result.sent - primary_sent, proof_anchor_us)
-	if _direct_active and direct_result.code in [Code.OK, Code.BACKPRESSURE] and _direct.receive_drained():
-		_observed_clear_us = now_us
+		_observe_probes(now_us, probes, direct_result.sent - primary_sent)
 	var refused: String = _membership.uuid_for_remote_identity(_direct.refused_destination())
 	if not refused.is_empty() and not _unavailable_since.has(refused):
 		_unavailable_since[refused] = now_us
@@ -407,7 +403,6 @@ func _sync_plan() -> void:
 		_direct_since.clear()
 		_direct_proof_us.clear()
 		_silent_channels.clear()
-		_observed_clear_us = -1
 		if _revision >= 0:
 			for uuid: String in _membership.roster():
 				if uuid != _membership.local_uuid() and not _relay_peers.has(uuid):
@@ -468,7 +463,6 @@ func detach() -> void:
 	_packet_limit = 0
 	_last_now = -1
 	_last_unobserved = false
-	_observed_clear_us = -1
 	_resume_carried.clear()
 	_route_cursor = 0
 	_failure = Code.OK
@@ -542,14 +536,14 @@ func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, no
 	return code
 
 
-func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int, observed_clear_us: int) -> void:
+func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void:
 	for uuid: String in _silent_channels:
 		var silent: SilentRoute = _silent_channels[uuid]
 		if not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us \
 				and _direct.accepted_quality_reply(uuid, silent.channel, silent.token):
-			# The reply arrived after the last drained direct poll and after the probe was sent.
-			# Anchor freshness at that lower bound so a delayed poll cannot extend a stale proof.
-			silent.confirmed_at = maxi(observed_clear_us, silent.sent_at)
+			# Anchor freshness at probe dispatch. A received packet can remain hidden from
+			# polling across later drained polls, so no later anchor is a receipt lower bound.
+			silent.confirmed_at = silent.sent_at
 			silent.token.clear()
 	for index: int in sent:
 		var probe: Peer.Packet = probes[index]

@@ -229,11 +229,12 @@ func _all_peer_watch(context: RefCounted) -> void:
 	U.new().destroy(fixture)
 
 
-# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll lets a stale
-# proof promote past the reply-receipt limit or a dispatch anchor rejects an oracle-accepted reply;
-# why_new=Nightly 51237078849 rejected a stale promoted proof; seam=production poll path
+# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll or hidden
+# receipt extends a stale proof past one silence window from probe dispatch;
+# why_new=Nightly 52441415642 rejected a promotion whose last raw reply was 1.4 s old;
+# seam=production poll path
 func _quality_proof_age(context: RefCounted) -> void:
-	for mode: String in ["within_window", "delayed_poll", "backed_up", "expired_probe"]:
+	for mode: String in ["fresh_dispatch", "dispatch_boundary", "delayed_exposure", "expired_probe"]:
 		var fixture: Dictionary = _proof_fixture(context)
 		var fallback: F = fixture.fallback
 		var direct: ProofDirect = fixture.direct
@@ -253,17 +254,15 @@ func _quality_proof_age(context: RefCounted) -> void:
 		context.equal(fallback.enqueue_batch([second]), F.Code.OK, "own the direct probe report")
 		context.equal(fallback.poll(140).code, F.Code.OK, "second report probes the original channel")
 		context.equal(direct.probe_packets_sent, 1, "direct probe used the original channel")
-		direct.drained = mode != "backed_up"
-		context.equal(fallback.poll(160).code, F.Code.OK, "drain the channel before reply receipt")
-		direct.drained = true
+		context.equal(fallback.poll(160).code, F.Code.OK, "drain a poll before the reply is visible")
 		direct.deliver_reply(second_token, 230)
 		var receipt_poll_us: int = 240 if mode == "expired_probe" else 234
 		context.equal(fallback.poll(receipt_poll_us).code, F.Code.OK, "poll receipt processes the reply")
 		context.equal(fallback.status().relay_peers, [uuid], "reply processing alone does not promote")
-		var promotion_us: int = 250 if mode == "within_window" else (330 if mode == "delayed_poll" else 250)
+		var promotion_us: int = 239 if mode == "fresh_dispatch" else (240 if mode == "dispatch_boundary" else 250)
 		context.equal(fallback.poll(promotion_us).code, F.Code.OK, "service the promotion poll")
-		var expected: Array = [] if mode == "within_window" else [uuid]
-		context.equal(fallback.status().relay_peers, expected, "promotion respects the drained-poll freshness anchor")
+		var expected: Array = [] if mode == "fresh_dispatch" else [uuid]
+		context.equal(fallback.status().relay_peers, expected, "promotion respects the dispatch freshness anchor: " + mode)
 		U.new().destroy(fixture)
 
 
@@ -546,7 +545,6 @@ class ProofDirect:
 	var primary_sends: int = 0
 	var probe_sends: int = 0
 	var probe_packets_sent: int = 0
-	var drained: bool = true
 
 
 	func matches_session(_membership, _adapter, _peer) -> bool:
@@ -613,10 +611,6 @@ class ProofDirect:
 
 	func receive_blocked() -> bool:
 		return false
-
-
-	func receive_drained() -> bool:
-		return drained
 
 
 	func idle() -> bool:
