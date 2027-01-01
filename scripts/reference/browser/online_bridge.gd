@@ -532,6 +532,7 @@ var scene: Node2D
 var observed: ObservedGame
 var inputs: Array[int] = []
 var snapshots: Dictionary = { }
+var last_snapshot_ceiling: int = -1
 var command_id: int = 0
 var old_callbacks: Array[Dictionary] = []
 var stale_callbacks: Dictionary = { }
@@ -581,11 +582,12 @@ func _process(_delta: float) -> void:
 		lobby.game_match.game = observed
 		inputs.clear()
 		snapshots.clear()
+		last_snapshot_ceiling = -1
 	var current: int = lobby.game_match.peer.status().current_frame
 	var confirmed: int = lobby.game_match.peer.status().confirmed_frame
 	var slot: int = lobby.game_match.local_slot
 	var session_id: String = ""
-	var observed_ceiling: int = -1
+	var observed_ceiling: int = last_snapshot_ceiling
 	if lobby.has_readied:
 		session_id = lobby.game_match.membership.handshake_message().session_id.hex_encode()
 	if lobby.game_match.has_started and observed != null:
@@ -593,7 +595,10 @@ func _process(_delta: float) -> void:
 		confirmed = lobby.game_match.peer.status().confirmed_frame
 		var core: Session = lobby.game_match.peer._core
 		snapshots.merge(confirmed_snapshots(core, observed.saves), true)
-		observed_ceiling = snapshot_ceiling(core)
+		var live_ceiling: int = snapshot_ceiling(core)
+		if live_ceiling >= 0:
+			last_snapshot_ceiling = live_ceiling
+		observed_ceiling = last_snapshot_ceiling
 	var published_snapshots: Dictionary = snapshots_through(snapshots, observed_ceiling)
 	_capture_inputs(lobby)
 	var result: Dictionary = {
