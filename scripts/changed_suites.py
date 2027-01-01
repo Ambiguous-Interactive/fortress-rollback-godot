@@ -33,7 +33,7 @@ REVIEWED_READERS = {
     "tests/unit/test_diagnostic_viewer.gd": "49edb3537281ac017e88601d547709d12b802aa71053a682b72c5a85d2919d56",
     "tests/unit/test_example_scene_exit.gd": "512a95fd751c9174814b22c0312412fb1a0804c35a21dda9d1d77ddd430047a2",
     "tests/unit/test_example_shortcuts.gd": "92e579a629554a03f0558ee8d039a76eec00f9d8f9dffd93a8cc5b2104e9f8fc",
-    "tests/unit/test_online_example.gd": "150c57f60f170be67d602b795223ccc3c3f3cd823698fb215670c0acba9affbf",
+    "tests/unit/test_online_example.gd": "0342eb9b1fba351e1cc7603c2fc14f3de6d7c90b4de9970ba030105d580f1329",
     "tests/unit/test_replay_viewer.gd": "3b425ef7f9fa90a4f5983c6a7af26de25368e6101756bcef3b9a7279301c4df5",
     "tests/unit/test_replay_viewer_prefix.gd": "cd497a9b70b1d1a7a27fd13d15d84472591760523e4c7ffa3a2f6fd2725fef3b",
 }

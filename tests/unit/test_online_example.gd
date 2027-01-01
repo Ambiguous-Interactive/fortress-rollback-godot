@@ -158,12 +158,15 @@ func cases() -> PackedStringArray:
 			"scheduling_gaps",
 			"delay_actions",
 			"staged_input",
+			"startup_guidance",
 		]
 	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
+		"startup_guidance":
+			_startup_guidance(context)
 		"staged_input":
 			_staged_input(context)
 		"delay_actions":
@@ -229,6 +232,26 @@ func run_case(name: String, context: RefCounted) -> void:
 		"scheduling_gaps":
 			_scheduling_gaps(context)
 	context.finish()
+
+
+func _startup_guidance(context: RefCounted) -> void:
+	var install_guidance: String = "Install the optional SignalFish SDK, then create or join a room."
+	var setup_guidance: String = "Enter the SignalFish endpoint and a player name, then create or join a room."
+	var all_present: Array[bool] = [true, true, true]
+	var first_missing: Array[bool] = [false, true, true]
+	var second_missing: Array[bool] = [true, false, true]
+	var third_missing: Array[bool] = [true, true, false]
+	var none_present: Array[bool] = [false, false, false]
+	var empty: Array[bool] = []
+	for available: Array[bool] in [all_present, first_missing, second_missing, third_missing, none_present]:
+		var missing: int = Lobby.missing_count(available)
+		var expected: String = setup_guidance if missing == 0 else install_guidance
+		context.equal(Lobby.startup_message(missing), expected, "guidance depends on every SDK file: %s" % [available])
+	context.equal(Lobby.missing_count(empty), 0, "empty SDK availability has no missing files")
+	var observed: int = Lobby.missing_count([ResourceLoader.exists(Lobby.SDK_PATH), ResourceLoader.exists(Lobby.CONFIG_PATH), ResourceLoader.exists(Lobby.MESH_PATH)])
+	context.equal(Lobby.missing_sdk_files(), observed, "lobby checks every SDK path")
+	var lobby: Lobby = Lobby.new()
+	context.equal(lobby.message, Lobby.startup_message(Lobby.missing_sdk_files()), "new lobby reports the observed SDK state")
 
 
 # Value: protects=expert-staged local input ownership; fails_when=conflicting keys poll or stop the match; seam=public core submission.
@@ -961,6 +984,11 @@ func _fresh_room(context: RefCounted, node: Node, previous: Match) -> void:
 		context.equal(script.reload(), OK, "SDK resource double compiles")
 		script.take_over_path(paths[index])
 		doubles.append(script)
+	var setup_guidance: String = "Enter the SignalFish endpoint and a player name, then create or join a room."
+	context.equal(Lobby.missing_sdk_files(), 0, "SDK doubles satisfy every SDK file")
+	context.equal(Lobby.startup_message(Lobby.missing_sdk_files()), setup_guidance, "SDK doubles show setup guidance")
+	var installed_lobby: Lobby = Lobby.new()
+	context.equal(installed_lobby.message, Lobby.startup_message(Lobby.missing_sdk_files()), "new lobby uses installed SDK guidance")
 	for join_room: bool in [false, true]:
 		node.endpoint.text = "ws://fixture"
 		node.player_name.text = "Player"

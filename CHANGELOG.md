@@ -4,6 +4,8 @@
 
 ### Added
 
+- Install the pinned SignalFish SDK into a clean online project with `online_install.py --fetch-sdk`, and show setup guidance when the SDK is already installed. [Online guide](docs/online-example.md#install-and-run)
+
 - Expose relay-to-mesh promotion in the online example and forward the server decision through `FortressOnlineLobby.mesh_promotion_result`. [Online guide](docs/online-example.md#request-mesh-promotion)
 
 - Add a clean-project starter that stages the runtime addon and the offline, integration, peer, spectator and online examples, including the offline replay and diagnostic viewers, optionally from a built addon archive. [Package guide](docs/package.md)
